@@ -101,7 +101,8 @@ export default function LiveMeetingStudioPage() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [consentGranted, setConsentGranted] = useState(false);
   const [summaryLang, setSummaryLang] = useState("en");
-  const [meetRoomOpen, setMeetRoomOpen] = useState(true);
+  const [meetRoomOpen, setMeetRoomOpen] = useState(false);
+  const [showJoinBanner, setShowJoinBanner] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [remotePeers, setRemotePeers] = useState<LiveRemotePeer[]>([]);
   const [inviteCopied, setInviteCopied] = useState(false);
@@ -1378,17 +1379,18 @@ export default function LiveMeetingStudioPage() {
   return (
     <div className="space-y-4">
       {/* Top Studio Header */}
-      <div className="glass-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print">
-        <div>
+      <div className="glass-card p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold text-white">{meeting.title}</h1>
+            <h1 className="text-lg font-bold text-white truncate">{meeting.title}</h1>
             <Badge tone={isRecording ? "rose" : meeting.status === "completed" ? "emerald" : "blue"}>
-              {isRecording ? (isPaused ? "Paused" : "Recording Live") : meeting.status}
+              {isRecording ? (isPaused ? "Paused" : `Live • ${formatTimestamp(elapsedSeconds)}`) : meeting.status}
             </Badge>
-            {meeting.template_type && <Badge tone="violet">{meeting.template_type}</Badge>}
-            <Badge tone={sttIsDemo ? "amber" : "emerald"}>STT: {sttProvider}</Badge>
+            <span className="text-[11px] text-slate-400 flex items-center gap-1.5">
+              <span className={`w-1.5 h-1.5 rounded-full ${wsStatus === "connected" ? "bg-emerald-400" : wsStatus === "reconnecting" ? "bg-amber-400 animate-pulse" : "bg-slate-500"}`} />
+              {isRecording ? (wsStatus === "connected" ? `Connected (${latencyStats.lastMs}ms)` : "Reconnecting...") : `Ready (${sttProvider})`}
+            </span>
           </div>
-          <p className="text-xs text-slate-400 mt-1">{meeting.description || "Live Meeting Intelligence Studio"}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1400,11 +1402,11 @@ export default function LiveMeetingStudioPage() {
                 handleStartRecording(undefined, true);
               }}
             >
-              <Play className="w-3.5 h-3.5" /> Start Meeting
+              <Play className="w-3.5 h-3.5" /> Start
             </Button>
           ) : (
             <Button size="sm" variant="danger" onClick={handleStopRecording}>
-              <Square className="w-3.5 h-3.5" /> Stop Meeting ({formatTimestamp(elapsedSeconds)})
+              <Square className="w-3.5 h-3.5" /> Stop ({formatTimestamp(elapsedSeconds)})
             </Button>
           )}
           <Button
@@ -1412,35 +1414,42 @@ export default function LiveMeetingStudioPage() {
             variant={meetRoomOpen ? "secondary" : "outline"}
             onClick={() => setMeetRoomOpen((v) => !v)}
           >
-            <Monitor className="w-3.5 h-3.5" /> {meetRoomOpen ? "Hide Meet Room" : "Show Meet Room"}
+            <Monitor className="w-3.5 h-3.5" /> {meetRoomOpen ? "Hide Room" : "Meet Room"}
           </Button>
-          <select
-            value={summaryLang}
-            onChange={(e) => setSummaryLang(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg bg-[#0D1221] border border-white/10 text-xs text-slate-200"
-            title="Summary Output Language"
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setShowJoinBanner((v) => !v);
+              handleCopyInviteLink();
+            }}
           >
-            <option value="en">Summary: English</option>
-            <option value="hi">Summary: Hindi</option>
-            <option value="hinglish">Summary: Hinglish</option>
-          </select>
-          <Button size="sm" variant="secondary" onClick={handleCopyInviteLink}>
             <Users className="w-3.5 h-3.5" />
-            {inviteCopied ? "Invite Copied!" : "Invite & Room"}
+            {inviteCopied ? "Copied!" : "Invite"}
             {joinRequests.filter((r) => r.status === "pending").length > 0 && (
               <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold">
                 {joinRequests.filter((r) => r.status === "pending").length}
               </span>
             )}
           </Button>
+          <select
+            value={summaryLang}
+            onChange={(e) => setSummaryLang(e.target.value)}
+            className="px-2 py-1.5 rounded-lg bg-[#0D1221] border border-white/10 text-xs text-slate-200"
+            title="Summary Language"
+          >
+            <option value="en">EN</option>
+            <option value="hi">HI</option>
+            <option value="hinglish">Hinglish</option>
+          </select>
           <Button size="sm" variant="secondary" onClick={handleGenerateSummary} loading={summarizing}>
-            <RefreshCw className="w-3.5 h-3.5" /> {summary ? "Regenerate AI Summary" : "Generate AI Summary"}
+            <RefreshCw className="w-3.5 h-3.5" /> {summary ? "Regenerate" : "Summarize"}
           </Button>
-          <Button size="sm" variant="secondary" onClick={handleCreateShare} loading={sharing}>
-            <Share2 className="w-3.5 h-3.5" /> Share Notes
+          <Button size="sm" variant="outline" onClick={handleCreateShare} loading={sharing}>
+            <Share2 className="w-3.5 h-3.5" /> Share
           </Button>
           <Button size="sm" variant="outline" onClick={() => window.print()}>
-            <Printer className="w-3.5 h-3.5" /> Export PDF
+            <Printer className="w-3.5 h-3.5" /> PDF
           </Button>
         </div>
       </div>
@@ -1473,56 +1482,26 @@ export default function LiveMeetingStudioPage() {
         />
       )}
 
-      {/* Phase 1: Real-Time Performance Intelligence Telemetry Bar */}
-      <div className="glass-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[11px] no-print">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="flex items-center gap-1.5 text-slate-300">
-            <Activity className="w-3.5 h-3.5 text-blue-400" />
-            E2E Latency:{" "}
-            <strong className={`font-mono ${latencyStats.under2s ? "text-emerald-300" : "text-amber-300"}`}>
-              {latencyStats.lastMs}ms
-            </strong>
-            <span className="text-slate-500">(avg {latencyStats.avgMs}ms / p95 {latencyStats.p95Ms}ms)</span>
-            <Badge tone={latencyStats.under2s ? "emerald" : "amber"}>
-              {latencyStats.under2s ? "<2s SLA OK" : ">2s Latency"}
-            </Badge>
-          </span>
-
-          <span className="flex items-center gap-1.5 text-slate-300">
-            <Wifi className={`w-3.5 h-3.5 ${wsStatus === "connected" ? "text-emerald-400" : wsStatus === "reconnecting" ? "text-amber-400" : "text-slate-500"}`} />
-            WS: <strong className="capitalize">{wsStatus}</strong>
-          </span>
-
-          <span className="text-slate-300">
-            Audio: <strong className="capitalize">{audioConnStatus}</strong> ({audioQuality})
-          </span>
-
-          <span className="text-slate-300">
-            Diarization: <strong className="capitalize">{diarizationStatus}</strong>
-          </span>
-
-          <span className="text-slate-300">
-            Pipeline: <strong>{processingStatus}</strong>
-            {bufferedChunks > 0 ? ` (${bufferedChunks} buffered)` : ""}
-          </span>
-        </div>
-      </div>
-
-      {liveJoinUrl && (
-        <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-between gap-3 text-xs no-print">
+      {showJoinBanner && liveJoinUrl && (
+        <div className="p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-between gap-3 text-xs no-print">
           <span className="text-blue-200 truncate">
-            Live Guest Join Link (Anyone can join): <strong className="font-mono">{liveJoinUrl}</strong>
+            Guest Join Link: <strong className="font-mono">{liveJoinUrl}</strong>
           </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              navigator.clipboard.writeText(liveJoinUrl);
-              toast("Join link copied!", "success");
-            }}
-          >
-            <Copy className="w-3.5 h-3.5" /> Copy
-          </Button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                navigator.clipboard.writeText(liveJoinUrl);
+                toast("Join link copied!", "success");
+              }}
+            >
+              <Copy className="w-3.5 h-3.5" /> Copy
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setShowJoinBanner(false)}>
+              ×
+            </Button>
+          </div>
         </div>
       )}
 
