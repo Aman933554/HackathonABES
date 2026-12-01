@@ -224,6 +224,9 @@ export default function LiveMeetingStudioPage() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const pendingAudioBufferRef = useRef<ArrayBuffer[]>([]);
+  const webmHeaderRef = useRef<ArrayBuffer | null>(null);
+  const hasWsConnectedRef = useRef<boolean>(false);
+  const wsHeartbeatRef = useRef<NodeJS.Timeout | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const animFrameRef = useRef<number | null>(null);
@@ -318,6 +321,10 @@ export default function LiveMeetingStudioPage() {
 
   const stopAllStreams = () => {
     shouldReconnectRef.current = false;
+    if (wsHeartbeatRef.current) {
+      clearInterval(wsHeartbeatRef.current);
+      wsHeartbeatRef.current = null;
+    }
     if (timerRef.current) clearInterval(timerRef.current);
     if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     try {
@@ -362,6 +369,19 @@ export default function LiveMeetingStudioPage() {
         setWsStatus("connected");
         reconnectAttemptsRef.current = 0;
         wsRef.current = ws;
+
+        // Re-send WebM EBML header on reconnect so a fresh Deepgram stream can decode cluster chunks
+        if (hasWsConnectedRef.current && webmHeaderRef.current && ws.readyState === WebSocket.OPEN) {
+          ws.send(webmHeaderRef.current);
+        }
+        hasWsConnectedRef.current = true;
+
+        if (wsHeartbeatRef.current) clearInterval(wsHeartbeatRef.current);
+        wsHeartbeatRef.current = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "ping" }));
+          }
+        }, 20000);
 
         // Flush any buffered audio frames collected during brief reconnect
         while (pendingAudioBufferRef.current.length > 0 && ws.readyState === WebSocket.OPEN) {
@@ -457,10 +477,14 @@ export default function LiveMeetingStudioPage() {
         reject(new Error("WebSocket connection error"));
       };
       ws.onclose = () => {
-        if (shouldReconnectRef.current && reconnectAttemptsRef.current < 5) {
+        if (wsHeartbeatRef.current) {
+          clearInterval(wsHeartbeatRef.current);
+          wsHeartbeatRef.current = null;
+        }
+        if (shouldReconnectRef.current) {
           reconnectAttemptsRef.current += 1;
           setWsStatus("reconnecting");
-          const delay = Math.min(8000, 800 * reconnectAttemptsRef.current);
+          const delay = Math.min(5000, 800 * reconnectAttemptsRef.current);
           setTimeout(() => {
             if (shouldReconnectRef.current) {
               connectWebSocket().catch(() => {});
@@ -622,9 +646,29 @@ export default function LiveMeetingStudioPage() {
       });
 
       recordedChunksRef.current = [];
+      pendingAudioBufferRef.current = [];
+      webmHeaderRef.current = null;
+      hasWsConnectedRef.current = false;
+      setBufferedChunks(0);
       shouldReconnectRef.current = true;
       const ws = await connectWebSocket();
       setProcessingStatus("Streaming");
+
+      const sendOrBufferAudioChunk = (ab: ArrayBuffer) => {
+        if (!webmHeaderRef.current) {
+          webmHeaderRef.current = ab;
+        }
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: "audio_meta", client_sent_at: Date.now() }));
+          wsRef.current.send(ab);
+        } else {
+          pendingAudioBufferRef.current.push(ab);
+          if (pendingAudioBufferRef.current.length > 30) {
+            pendingAudioBufferRef.current.shift();
+          }
+          setBufferedChunks(pendingAudioBufferRef.current.length);
+        }
+      };
 
       if (sourceToUse === "microphone") {
         let stream: MediaStream;
@@ -659,13 +703,7 @@ export default function LiveMeetingStudioPage() {
             recordedChunksRef.current.push(ev.data);
             if (!sttIsDemo) {
               const ab = await ev.data.arrayBuffer();
-              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                wsRef.current.send(JSON.stringify({ type: "audio_meta", client_sent_at: Date.now() }));
-                wsRef.current.send(ab);
-              } else {
-                pendingAudioBufferRef.current.push(ab);
-                setBufferedChunks(pendingAudioBufferRef.current.length);
-              }
+              sendOrBufferAudioChunk(ab);
             }
           }
         };
@@ -723,13 +761,7 @@ export default function LiveMeetingStudioPage() {
             recordedChunksRef.current.push(ev.data);
             if (!sttIsDemo) {
               const ab = await ev.data.arrayBuffer();
-              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                wsRef.current.send(JSON.stringify({ type: "audio_meta", client_sent_at: Date.now() }));
-                wsRef.current.send(ab);
-              } else {
-                pendingAudioBufferRef.current.push(ab);
-                setBufferedChunks(pendingAudioBufferRef.current.length);
-              }
+              sendOrBufferAudioChunk(ab);
             }
           }
         };
@@ -803,13 +835,7 @@ export default function LiveMeetingStudioPage() {
             recordedChunksRef.current.push(ev.data);
             if (!sttIsDemo) {
               const ab = await ev.data.arrayBuffer();
-              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                wsRef.current.send(JSON.stringify({ type: "audio_meta", client_sent_at: Date.now() }));
-                wsRef.current.send(ab);
-              } else {
-                pendingAudioBufferRef.current.push(ab);
-                setBufferedChunks(pendingAudioBufferRef.current.length);
-              }
+              sendOrBufferAudioChunk(ab);
             }
           }
         };
