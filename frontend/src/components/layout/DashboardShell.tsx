@@ -14,6 +14,7 @@ import {
   CheckCheck,
   GitBranch,
   GitCompare,
+  Home,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -44,7 +45,8 @@ const NAV_GROUPS = [
   {
     title: "Menu",
     items: [
-      { href: "/dashboard", label: "Home", icon: LayoutDashboard },
+      { href: "/", label: "Home", icon: Home },
+      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/dashboard/meetings", label: "Meetings", icon: Video },
       { href: "/dashboard/decisions", label: "Decisions", icon: GitBranch },
       { href: "/dashboard/commitments", label: "Tasks", icon: Target },
@@ -182,7 +184,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         )}
       >
         <div className="h-16 px-5 flex items-center justify-between border-b border-white/[0.08]">
-          <Link href="/dashboard" className="flex items-center gap-2.5">
+          <Link href="/" className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center shadow-lg shadow-blue-600/20">
               <Brain className="w-4 h-4 text-white" />
             </div>
