@@ -1,11 +1,42 @@
 import logging
 import smtplib
+import socket
 from email.message import EmailMessage
 from typing import Optional
 
 from app.core.config import settings
 
 logger = logging.getLogger("vinxa.email")
+
+
+class _IPv4SMTP(smtplib.SMTP):
+    """SMTP client that prefers IPv4 to avoid IPv6 Errno 101 on cloud hosts like Render."""
+
+    def _get_socket(self, host, port, timeout):
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+        if not infos:
+            return super()._get_socket(host, port, timeout)
+        af, socktype, proto, _, sa = infos[0]
+        sock = socket.socket(af, socktype, proto)
+        if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            sock.settimeout(timeout)
+        sock.connect(sa)
+        return sock
+
+
+class _IPv4SMTP_SSL(smtplib.SMTP_SSL):
+    """SMTP_SSL client that prefers IPv4 while preserving TLS server_hostname."""
+
+    def _get_socket(self, host, port, timeout):
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+        if not infos:
+            return super()._get_socket(host, port, timeout)
+        af, socktype, proto, _, sa = infos[0]
+        sock = socket.socket(af, socktype, proto)
+        if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            sock.settimeout(timeout)
+        sock.connect(sa)
+        return self.context.wrap_socket(sock, server_hostname=self._host)
 
 
 class EmailNotConfiguredError(RuntimeError):
@@ -34,17 +65,23 @@ def _send_email(to_email: str, subject: str, text_body: str, html_body: str) -> 
 
     try:
         if settings.SMTP_PORT == 465:
-            with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
+            with _IPv4SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
                 server.login(settings.SMTP_USER.strip(), settings.SMTP_PASSWORD.strip())
                 server.send_message(msg)
         else:
-            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
-                server.ehlo()
-                if settings.SMTP_USE_TLS:
-                    server.starttls()
+            try:
+                with _IPv4SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
                     server.ehlo()
-                server.login(settings.SMTP_USER.strip(), settings.SMTP_PASSWORD.strip())
-                server.send_message(msg)
+                    if settings.SMTP_USE_TLS:
+                        server.starttls()
+                        server.ehlo()
+                    server.login(settings.SMTP_USER.strip(), settings.SMTP_PASSWORD.strip())
+                    server.send_message(msg)
+            except (OSError, TimeoutError):
+                # Fallback to implicit SSL on port 465 over IPv4 if port 587 is blocked
+                with _IPv4SMTP_SSL(settings.SMTP_HOST, 465, timeout=15) as server:
+                    server.login(settings.SMTP_USER.strip(), settings.SMTP_PASSWORD.strip())
+                    server.send_message(msg)
         logger.info("Sent email '%s' to %s", subject, to_email)
     except smtplib.SMTPAuthenticationError as exc:
         logger.error("SMTP authentication failed: %s", exc)
