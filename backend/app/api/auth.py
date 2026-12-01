@@ -1,7 +1,8 @@
 import secrets
 import uuid
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -17,52 +18,57 @@ from app.db.database import get_db
 from app.db.models import Profile
 from app.schemas.schemas import (
     AuthResponse,
+    EmailOtpRequest,
     ForgotPasswordRequest,
     LoginRequest,
+    OtpSentResponse,
     ProfileOut,
     ProfileUpdateRequest,
     ResetPasswordRequest,
     SignUpRequest,
+    VerifyOtpRequest,
 )
 from app.services.demo_seed import ensure_demo_account
+from app.services.email_service import (
+    EmailDeliveryError,
+    EmailNotConfiguredError,
+    send_login_otp_email,
+    send_password_reset_email,
+    send_verification_otp_email,
+)
 
 router = APIRouter(prefix="/api", tags=["Auth & Profile"])
 
-
-@router.post("/auth/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
-    existing = db.query(Profile).filter(Profile.email == payload.email.lower()).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="An account with this email already exists.")
-
-    user = Profile(
-        id=str(uuid.uuid4()),
-        email=payload.email.lower(),
-        full_name=payload.full_name.strip(),
-        password_hash=hash_password(payload.password),
-        role="owner",
-        email_verified=True,
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    user = ensure_user_profile_and_workspace(db, user.id, user.email, user.full_name, "owner")
-    ws_id = get_user_workspace_id(db, user.id)
-    token = create_access_token(user.id, user.email, user.role)
-    return AuthResponse(
-        access_token=token,
-        user=ProfileOut.model_validate(user),
-        workspace_id=ws_id,
-        mode="supabase" if settings.SUPABASE_URL else "local",
-    )
+OTP_EXPIRY_MINUTES = 10
 
 
-@router.post("/auth/login", response_model=AuthResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(Profile).filter(Profile.email == payload.email.lower()).first()
-    if not user or not verify_password(payload.password, user.password_hash or ""):
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
+def _generate_otp() -> str:
+    return f"{secrets.randbelow(1000000):06d}"
 
+
+def _issue_otp(user: Profile) -> str:
+    code = _generate_otp()
+    user.otp_code = code
+    user.otp_expires_at = datetime.now(timezone.utc) + timedelta(minutes=OTP_EXPIRY_MINUTES)
+    return code
+
+
+def _verify_user_otp(user: Profile, code: str) -> None:
+    if not user.otp_code or not user.otp_expires_at:
+        raise HTTPException(status_code=400, detail="No active verification code. Please request a new code.")
+
+    expires_at = user.otp_expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if datetime.now(timezone.utc) > expires_at:
+        raise HTTPException(status_code=400, detail="Verification code has expired. Please request a new code.")
+
+    if not secrets.compare_digest(user.otp_code.strip(), code.strip()):
+        raise HTTPException(status_code=400, detail="Invalid verification code. Please check your email and try again.")
+
+
+def _build_auth_response(db: Session, user: Profile) -> AuthResponse:
     user = ensure_user_profile_and_workspace(db, user.id, user.email, user.full_name, user.role)
     ws_id = get_user_workspace_id(db, user.id)
     token = create_access_token(user.id, user.email, user.role)
@@ -72,6 +78,156 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
         workspace_id=ws_id,
         mode="supabase" if settings.SUPABASE_URL else "local",
     )
+
+
+@router.get("/auth/email-status")
+def email_status():
+    return {
+        "smtp_configured": settings.is_smtp_configured,
+        "smtp_host": settings.SMTP_HOST,
+    }
+
+
+@router.post("/auth/signup", response_model=OtpSentResponse, status_code=status.HTTP_201_CREATED)
+def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
+    email = payload.email.lower().strip()
+    existing = db.query(Profile).filter(Profile.email == email).first()
+    if existing and existing.email_verified:
+        raise HTTPException(status_code=400, detail="An account with this email already exists. Please sign in.")
+
+    if existing and not existing.email_verified:
+        user = existing
+        user.full_name = payload.full_name.strip()
+        user.password_hash = hash_password(payload.password)
+    else:
+        user = Profile(
+            id=str(uuid.uuid4()),
+            email=email,
+            full_name=payload.full_name.strip(),
+            password_hash=hash_password(payload.password),
+            role="owner",
+            email_verified=False,
+        )
+        db.add(user)
+
+    otp = _issue_otp(user)
+    try:
+        send_verification_otp_email(user.email, user.full_name, otp)
+    except EmailNotConfiguredError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc))
+    except EmailDeliveryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    db.commit()
+    return OtpSentResponse(
+        message=f"Verification code sent to {user.email}. Please check your inbox.",
+        email=user.email,
+        requires_verification=True,
+    )
+
+
+@router.post("/auth/verify-email", response_model=AuthResponse)
+def verify_email(payload: VerifyOtpRequest, db: Session = Depends(get_db)):
+    email = payload.email.lower().strip()
+    user = db.query(Profile).filter(Profile.email == email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found for this email.")
+
+    _verify_user_otp(user, payload.code)
+    user.email_verified = True
+    user.otp_code = None
+    user.otp_expires_at = None
+    db.commit()
+    db.refresh(user)
+    return _build_auth_response(db, user)
+
+
+@router.post("/auth/resend-otp", response_model=OtpSentResponse)
+def resend_otp(payload: EmailOtpRequest, db: Session = Depends(get_db)):
+    email = payload.email.lower().strip()
+    user = db.query(Profile).filter(Profile.email == email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found for this email.")
+
+    otp = _issue_otp(user)
+    try:
+        send_verification_otp_email(user.email, user.full_name, otp)
+    except EmailNotConfiguredError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc))
+    except EmailDeliveryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    db.commit()
+    return OtpSentResponse(
+        message=f"A fresh verification code was sent to {user.email}.",
+        email=user.email,
+        requires_verification=True,
+    )
+
+
+@router.post("/auth/send-login-otp", response_model=OtpSentResponse)
+def send_login_otp(payload: EmailOtpRequest, db: Session = Depends(get_db)):
+    email = payload.email.lower().strip()
+    user = db.query(Profile).filter(Profile.email == email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found with this email. Please create an account first.")
+
+    otp = _issue_otp(user)
+    try:
+        send_login_otp_email(user.email, user.full_name, otp)
+    except EmailNotConfiguredError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc))
+    except EmailDeliveryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    db.commit()
+    return OtpSentResponse(
+        message=f"Sign-in code sent to {user.email}. Check your inbox.",
+        email=user.email,
+        requires_verification=True,
+    )
+
+
+@router.post("/auth/verify-login-otp", response_model=AuthResponse)
+def verify_login_otp(payload: VerifyOtpRequest, db: Session = Depends(get_db)):
+    email = payload.email.lower().strip()
+    user = db.query(Profile).filter(Profile.email == email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found for this email.")
+
+    _verify_user_otp(user, payload.code)
+    user.email_verified = True
+    user.otp_code = None
+    user.otp_expires_at = None
+    db.commit()
+    db.refresh(user)
+    return _build_auth_response(db, user)
+
+
+@router.post("/auth/login", response_model=AuthResponse)
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    email = payload.email.lower().strip()
+    user = db.query(Profile).filter(Profile.email == email).first()
+    if not user or not verify_password(payload.password, user.password_hash or ""):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    if not user.email_verified:
+        otp = _issue_otp(user)
+        try:
+            send_verification_otp_email(user.email, user.full_name, otp)
+            db.commit()
+        except (EmailNotConfiguredError, EmailDeliveryError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=503, detail=str(exc))
+        raise HTTPException(status_code=403, detail="EMAIL_NOT_VERIFIED")
+
+    return _build_auth_response(db, user)
 
 
 @router.post("/auth/demo-login", response_model=AuthResponse)
@@ -89,17 +245,28 @@ def demo_login(db: Session = Depends(get_db)):
 
 
 @router.post("/auth/forgot-password")
-def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
-    user = db.query(Profile).filter(Profile.email == payload.email.lower()).first()
-    reset_token = None
-    if user:
-        reset_token = secrets.token_urlsafe(24)
-        user.reset_token = reset_token
-        db.commit()
+def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    email = payload.email.lower().strip()
+    user = db.query(Profile).filter(Profile.email == email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found with this email.")
+
+    reset_token = secrets.token_urlsafe(24)
+    user.reset_token = reset_token
+    origin = request.headers.get("origin") or settings.FRONTEND_URL
+
+    try:
+        send_password_reset_email(user.email, user.full_name, reset_token, frontend_base_url=origin)
+    except EmailNotConfiguredError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc))
+    except EmailDeliveryError as exc:
+        db.rollback()
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    db.commit()
     return {
-        "message": "If an account exists for that email, a password reset token has been generated.",
-        # In local development without SMTP, expose token hint cleanly only in non-prod
-        "dev_reset_token": reset_token if settings.APP_ENV == "development" else None,
+        "message": f"Password reset link sent to {user.email}. Please check your inbox.",
     }
 
 
@@ -110,6 +277,7 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
         raise HTTPException(status_code=400, detail="Invalid or expired password reset token.")
     user.password_hash = hash_password(payload.new_password)
     user.reset_token = None
+    user.email_verified = True
     db.commit()
     return {"message": "Password reset successfully. You may now sign in."}
 

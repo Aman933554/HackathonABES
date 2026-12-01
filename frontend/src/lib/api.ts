@@ -1,7 +1,13 @@
+const resolvedHost =
+  typeof window !== "undefined" ? window.location.hostname : "localhost";
+const isHttps =
+  typeof window !== "undefined" && window.location.protocol === "https:";
+
 export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  process.env.NEXT_PUBLIC_API_URL || `http://${resolvedHost}:8000`;
 export const WS_BASE_URL =
-  process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
+  process.env.NEXT_PUBLIC_WS_URL ||
+  `${isHttps ? "wss" : "ws"}://${resolvedHost}:8000`;
 
 export interface UserProfile {
   id: string;

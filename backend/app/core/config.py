@@ -35,7 +35,10 @@ class Settings(BaseSettings):
     AZURE_SPEECH_REGION: str = ""
 
     # LLM & Embeddings
-    LLM_PROVIDER: str = "auto"  # auto | openai | azure_openai | demo
+    LLM_PROVIDER: str = "auto"  # auto | gemini | openai | azure_openai | demo
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_EMBEDDING_MODEL: str = "text-embedding-004"
     OPENAI_API_KEY: str = ""
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
     OPENAI_MODEL: str = "gpt-4o-mini"
@@ -57,6 +60,19 @@ class Settings(BaseSettings):
     SLACK_WEBHOOK_URL: str = ""
 
     RATE_LIMIT_PER_MINUTE: int = 120
+
+    # Real SMTP Email Configuration (Gmail / Brevo / SendGrid / Custom SMTP)
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_FROM_NAME: str = "VINXA AI"
+    SMTP_USE_TLS: bool = True
+
+    @property
+    def is_smtp_configured(self) -> bool:
+        return bool(self.SMTP_HOST.strip() and self.SMTP_USER.strip() and self.SMTP_PASSWORD.strip())
 
     @property
     def cors_origin_list(self) -> List[str]:
@@ -90,11 +106,15 @@ class Settings(BaseSettings):
     @property
     def active_llm_provider(self) -> str:
         pref = self.LLM_PROVIDER.lower()
+        if pref == "gemini" and self.GEMINI_API_KEY:
+            return "gemini"
         if pref == "openai" and self.OPENAI_API_KEY:
             return "openai"
         if pref == "azure_openai" and self.AZURE_OPENAI_API_KEY and self.AZURE_OPENAI_ENDPOINT:
             return "azure_openai"
         if pref == "auto":
+            if self.GEMINI_API_KEY:
+                return "gemini"
             if self.OPENAI_API_KEY:
                 return "openai"
             if self.AZURE_OPENAI_API_KEY and self.AZURE_OPENAI_ENDPOINT:

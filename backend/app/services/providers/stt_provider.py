@@ -63,10 +63,34 @@ class DeepgramSTTProvider(BaseSTTProvider):
             return None
 
         words = alt.get("words") or []
+        turns: List[Dict[str, Any]] = []
+        if words and any("speaker" in w for w in words):
+            curr_sp = int(words[0].get("speaker", 0))
+            curr_words: List[str] = []
+            for w in words:
+                sp = int(w.get("speaker", curr_sp))
+                tok = (w.get("punctuated_word") or w.get("word") or "").strip()
+                if not tok:
+                    continue
+                if sp != curr_sp and curr_words:
+                    turns.append({
+                        "speaker_label": f"Speaker {curr_sp + 1}",
+                        "text": " ".join(curr_words),
+                    })
+                    curr_words = []
+                    curr_sp = sp
+                curr_words.append(tok)
+            if curr_words:
+                turns.append({
+                    "speaker_label": f"Speaker {curr_sp + 1}",
+                    "text": " ".join(curr_words),
+                })
+
         speaker_num = words[0].get("speaker", 0) + 1 if words and "speaker" in words[0] else 1
         return {
             "speaker_label": f"Speaker {speaker_num}",
             "text": transcript,
+            "turns": turns if turns else [{"speaker_label": f"Speaker {speaker_num}", "text": transcript}],
             "is_final": True,
             "confidence": float(alt.get("confidence", 0.92)),
             "language": language,

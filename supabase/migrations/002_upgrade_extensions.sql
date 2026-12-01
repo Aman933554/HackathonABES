@@ -50,3 +50,11 @@ ALTER TABLE public.risks
     ADD COLUMN IF NOT EXISTS transcript_segment_id UUID REFERENCES public.transcript_segments(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS speaker_id TEXT,
     ADD COLUMN IF NOT EXISTS confidence DOUBLE PRECISION NOT NULL DEFAULT 0.85;
+
+-- Real Email OTP Verification & Live Room Invite Token
+ALTER TABLE public.profiles
+    ADD COLUMN IF NOT EXISTS otp_code TEXT,
+    ADD COLUMN IF NOT EXISTS otp_expires_at TIMESTAMPTZ;
+
+ALTER TABLE public.meetings
+    ADD COLUMN IF NOT EXISTS invite_token TEXT UNIQUE;

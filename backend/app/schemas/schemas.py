@@ -25,6 +25,21 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=6, max_length=128)
 
 
+class EmailOtpRequest(BaseModel):
+    email: EmailStr
+
+
+class VerifyOtpRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=4, max_length=12)
+
+
+class OtpSentResponse(BaseModel):
+    message: str
+    email: str
+    requires_verification: bool = True
+
+
 class ProfileUpdateRequest(BaseModel):
     full_name: Optional[str] = None
     preferred_language: Optional[str] = None
@@ -453,6 +468,62 @@ class MeetingCompareRequest(BaseModel):
 class FollowUpGenerateRequest(BaseModel):
     followup_type: Literal["email", "minutes", "client_summary", "project_update", "team_notification"]
     tone: Literal["executive", "concise", "friendly"] = "executive"
+
+
+class FollowUpSendRequest(BaseModel):
+    recipients: List[EmailStr] = Field(min_length=1, max_length=20)
+    subject: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1, max_length=20000)
+    user_approved: bool = False
+
+
+# --- Meeting Invitations, Waiting Room & Speaker ID ---
+class InviteEmailRequest(BaseModel):
+    recipients: List[EmailStr] = Field(min_length=1, max_length=20)
+    message: str = ""
+
+
+class MeetingLockRequest(BaseModel):
+    is_locked: bool
+    require_approval: Optional[bool] = None
+
+
+class GuestJoinRequestCreate(BaseModel):
+    display_name: str = Field(min_length=1, max_length=80)
+    email: Optional[EmailStr] = None
+
+
+class HostJoinDecisionRequest(BaseModel):
+    action: Literal["approve", "reject", "kick", "mute"]
+
+
+class SpeakerIdentifyRequest(BaseModel):
+    embedding: List[float] = Field(min_length=4, max_length=512)
+    sample_seconds: float = 2.0
+    consent_granted: bool = True
+
+
+class SpeakerConfirmRequest(BaseModel):
+    speaker_label: str
+    display_name: str = Field(min_length=1, max_length=100)
+    confirm: bool = True
+    merge_into_label: Optional[str] = None
+
+
+class SpeakerProfileOut(BaseModel):
+    id: str
+    meeting_id: str
+    speaker_label: str
+    display_name: str
+    color: str
+    speaking_seconds: int
+    utterance_count: int
+    confidence: float
+    is_confirmed: bool
+    identification_status: str = "temporary_unconfirmed"
+    last_active_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
 
 
 # --- Multi-Project Workspaces ---

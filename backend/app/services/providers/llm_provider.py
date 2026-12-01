@@ -1,11 +1,15 @@
+import asyncio
 import hashlib
 import json
+import logging
 import math
 import re
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 from app.core.config import settings
 from app.schemas.schemas import (
@@ -357,6 +361,80 @@ class AzureOpenAIProvider(OpenAICompatibleProvider):
 
     async def embed_text(self, text: str) -> List[float]:
         return _deterministic_embedding(text)
+
+
+class GeminiLLMProvider(OpenAICompatibleProvider):
+    """Google Gemini API provider using the REST generateContent & embedContent endpoints."""
+
+    name = "gemini"
+    is_demo = False
+
+    async def _chat(self, messages: List[Dict[str, str]], json_mode: bool = False) -> str:
+        system_parts = [m["content"] for m in messages if m.get("role") == "system"]
+        user_parts = [m["content"] for m in messages if m.get("role") != "system"]
+        payload: Dict[str, Any] = {
+            "contents": [{"role": "user", "parts": [{"text": "\n\n".join(user_parts)}]}],
+            "generationConfig": {"temperature": 0.1},
+        }
+        if system_parts:
+            payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
+        if json_mode:
+            payload["generationConfig"]["responseMimeType"] = "application/json"
+
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{settings.GEMINI_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
+        )
+        last_exc: Optional[Exception] = None
+        data: Dict[str, Any] = {}
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            for attempt in range(3):
+                try:
+                    resp = await client.post(url, json=payload)
+                    if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                        logger.warning(
+                            "Gemini API returned %s on attempt %d; retrying...",
+                            resp.status_code,
+                            attempt + 1,
+                        )
+                        await asyncio.sleep(1.5 * (attempt + 1))
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    break
+                except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+                    last_exc = exc
+                    status = getattr(getattr(exc, "response", None), "status_code", None)
+                    if attempt < 2 and (isinstance(exc, httpx.RequestError) or status in (429, 500, 502, 503, 504)):
+                        await asyncio.sleep(1.5 * (attempt + 1))
+                        continue
+                    raise
+            else:
+                if last_exc:
+                    raise last_exc
+
+        candidates = data.get("candidates") or []
+        if not candidates:
+            raise ValueError("Gemini API returned no candidates.")
+        parts = candidates[0].get("content", {}).get("parts") or []
+        return "".join(p.get("text", "") for p in parts)
+
+    async def embed_text(self, text: str) -> List[float]:
+        try:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{settings.GEMINI_EMBEDDING_MODEL}:embedContent?key={settings.GEMINI_API_KEY}"
+            )
+            payload = {
+                "model": f"models/{settings.GEMINI_EMBEDDING_MODEL}",
+                "content": {"parts": [{"text": text[:4000]}]},
+            }
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(url, json=payload)
+                resp.raise_for_status()
+                return resp.json()["embedding"]["values"]
+        except Exception:
+            return _deterministic_embedding(text)
 
 
 class DeterministicDemoAIProvider(BaseLLMProvider):
@@ -761,6 +839,8 @@ class DeterministicDemoAIProvider(BaseLLMProvider):
 
 def get_llm_provider() -> BaseLLMProvider:
     active = settings.active_llm_provider
+    if active == "gemini":
+        return GeminiLLMProvider()
     if active == "openai":
         return OpenAICompatibleProvider()
     if active == "azure_openai":

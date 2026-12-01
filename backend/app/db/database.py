@@ -38,12 +38,29 @@ def _sync_sqlite_columns():
     if settings.is_postgres:
         return
     migrations = {
+        "profiles": [
+            ("otp_code", "VARCHAR(16)"),
+            ("otp_expires_at", "DATETIME"),
+        ],
         "workspaces": [("invitations_json", "TEXT DEFAULT '[]'")],
         "meetings": [
             ("audio_mime_type", "VARCHAR(64)"),
             ("template_type", "VARCHAR(64) DEFAULT 'Team Meeting'"),
             ("latency_stats_json", "TEXT DEFAULT '{}'"),
             ("invite_token", "VARCHAR(128)"),
+            ("is_locked", "BOOLEAN DEFAULT 0"),
+            ("require_approval", "BOOLEAN DEFAULT 1"),
+        ],
+        "meeting_participants": [
+            ("utterance_count", "INTEGER DEFAULT 0"),
+            ("confidence", "FLOAT DEFAULT 0.9"),
+            ("last_active_at", "DATETIME"),
+        ],
+        "transcript_segments": [
+            ("participant_id", "VARCHAR(64)"),
+        ],
+        "speaker_profiles": [
+            ("identification_status", "VARCHAR(32) DEFAULT 'temporary_unconfirmed'"),
         ],
         "decisions": [
             ("transcript_segment_id", "VARCHAR(64)"),

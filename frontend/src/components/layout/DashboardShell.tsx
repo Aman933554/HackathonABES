@@ -45,27 +45,23 @@ const NAV_GROUPS = [
     items: [
       { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
       { href: "/dashboard/meetings", label: "Meetings & Studio", icon: Video },
-      { href: "/dashboard/compare", label: "Compare Meetings", icon: GitCompare },
     ],
   },
   {
     title: "Intelligence",
     items: [
-      { href: "/dashboard/decisions", label: "Decision DNA & Radar", icon: GitBranch },
-      { href: "/dashboard/commitments", label: "PromiseGuard & Tasks", icon: Target },
+      { href: "/dashboard/decisions", label: "Decisions & Conflicts", icon: GitBranch },
+      { href: "/dashboard/commitments", label: "Tasks & Commitments", icon: Target },
       { href: "/dashboard/intelligence", label: "Questions & Risks", icon: AlertTriangle },
       { href: "/dashboard/copilot", label: "AI Copilot", icon: Bot },
-      { href: "/dashboard/graph", label: "Knowledge Graph", icon: Network },
       { href: "/dashboard/analytics", label: "Analytics", icon: BarChart3 },
     ],
   },
   {
-    title: "Team & System",
+    title: "Team & Settings",
     items: [
-      { href: "/dashboard/workspaces", label: "Workspaces & Team", icon: Layers },
-      { href: "/dashboard/integrations", label: "Integrations & Settings", icon: Plug },
-      { href: "/dashboard/judge-demo", label: "Judge Demo Mode", icon: Sparkles },
-      { href: "/dashboard/health", label: "System Health", icon: Activity },
+      { href: "/dashboard/workspaces", label: "Team & Workspaces", icon: Layers },
+      { href: "/dashboard/integrations", label: "Integrations", icon: Plug },
     ],
   },
 ];

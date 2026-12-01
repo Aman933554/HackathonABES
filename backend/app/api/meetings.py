@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import websockets
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -31,29 +33,40 @@ from app.db.database import SessionLocal, get_db
 from app.db.models import (
     Commitment,
     Decision,
+    JoinRequest,
     Meeting,
     MeetingHighlight,
+    MeetingInvitation,
     MeetingParticipant,
     Notification,
     Profile,
     Project,
     Risk,
     SharedMeeting,
+    SpeakerProfile,
     Task,
     TranscriptSegment,
     UnresolvedQuestion,
 )
 from app.schemas.schemas import (
     FollowUpGenerateRequest,
+    FollowUpSendRequest,
+    GuestJoinRequestCreate,
     HighlightCreate,
     HighlightOut,
+    HostJoinDecisionRequest,
+    InviteEmailRequest,
     MeetingCompareRequest,
     MeetingCreate,
+    MeetingLockRequest,
     MeetingOut,
     MeetingUpdate,
     ParticipantOut,
     ProjectCreate,
     ProjectOut,
+    SpeakerConfirmRequest,
+    SpeakerIdentifyRequest,
+    SpeakerProfileOut,
     SpeakerRenameRequest,
     TranscriptSegmentCreate,
     TranscriptSegmentOut,
@@ -62,6 +75,13 @@ from app.services.contradiction_service import detect_contradictions_for_decisio
 from app.services.providers.llm_provider import get_llm_provider
 from app.services.providers.stt_provider import DemoSTTProvider, get_stt_provider
 from app.services.rag_service import index_segment_embedding
+from app.services.speaker_service import (
+    confirm_or_rename_speaker,
+    delete_speaker_embeddings,
+    identify_speaker_by_embedding,
+    record_speaker_activity,
+    resolve_speaker_for_utterance,
+)
 
 router = APIRouter(prefix="/api", tags=["Meetings & Live Studio"])
 
@@ -797,6 +817,57 @@ def delete_highlight(
     return {"deleted": True}
 
 
+@router.post("/meetings/{meeting_id}/highlights/suggest")
+def suggest_highlights(
+    meeting_id: str,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    decisions = db.query(Decision).filter(Decision.meeting_id == meeting.id).all()
+    commitments = db.query(Commitment).filter(Commitment.meeting_id == meeting.id).all()
+    risks = db.query(Risk).filter(Risk.meeting_id == meeting.id).all()
+    questions = db.query(UnresolvedQuestion).filter(UnresolvedQuestion.meeting_id == meeting.id).all()
+
+    suggestions: List[Dict[str, Any]] = []
+    for d in decisions[:4]:
+        suggestions.append({
+            "speaker": d.speaker,
+            "transcript_segment": d.evidence_excerpt or f"{d.title}: {d.decision_value}",
+            "category": "Important Decision",
+            "timestamp_seconds": d.timestamp_seconds,
+            "note": f"Decision ({d.status}): {d.title}",
+        })
+    for c in commitments[:4]:
+        suggestions.append({
+            "speaker": c.owner_name,
+            "transcript_segment": c.evidence_excerpt or c.task_description,
+            "category": "Action Item",
+            "timestamp_seconds": c.timestamp_seconds,
+            "note": f"Deadline: {c.deadline_label or 'TBD'}",
+        })
+    for r in risks[:3]:
+        suggestions.append({
+            "speaker": "AI Risk Radar",
+            "transcript_segment": r.evidence_excerpt or r.explanation,
+            "category": "Risk",
+            "timestamp_seconds": r.timestamp_seconds,
+            "note": f"[{r.risk_level}] {r.title}",
+        })
+    for q in questions[:3]:
+        suggestions.append({
+            "speaker": q.asked_by,
+            "transcript_segment": q.question,
+            "category": "Question",
+            "timestamp_seconds": q.timestamp_seconds,
+            "note": f"Status: {q.status}",
+        })
+
+    suggestions.sort(key=lambda item: float(item.get("timestamp_seconds", 0.0)))
+    return {"suggestions": suggestions}
+
+
 # --- AI Meeting Summary (10-Section Validated JSON + Evidence Grounding) ---
 @router.post("/meetings/{meeting_id}/generate-summary")
 async def generate_meeting_summary(
@@ -829,13 +900,34 @@ async def generate_meeting_summary(
         for s in segments
     ]
     try:
-        summary_payload = await llm.generate_meeting_summary(
-            meeting_title=meeting.title,
-            segments=seg_dicts,
-            summary_language=target_lang,
-            template_type=meeting.template_type or "Team Meeting",
-        )
+        try:
+            summary_payload = await llm.generate_meeting_summary(
+                meeting_title=meeting.title,
+                segments=seg_dicts,
+                summary_language=target_lang,
+                template_type=meeting.template_type or "Team Meeting",
+            )
+            used_fallback = False
+        except Exception as llm_exc:
+            import logging
+            logging.getLogger("vinxa").warning(
+                "Primary LLM (%s) summary generation failed (%s); falling back to DeterministicDemoAIProvider.",
+                getattr(llm, "name", "unknown"),
+                llm_exc,
+            )
+            from app.services.providers.llm_provider import DeterministicDemoAIProvider
+
+            fallback_llm = DeterministicDemoAIProvider()
+            summary_payload = await fallback_llm.generate_meeting_summary(
+                meeting_title=meeting.title,
+                segments=seg_dicts,
+                summary_language=target_lang,
+                template_type=meeting.template_type or "Team Meeting",
+            )
+            used_fallback = True
         summary_dict = summary_payload.model_dump()
+        if used_fallback:
+            summary_dict["provider_fallback"] = True
         meeting.summary_json = summary_dict
         meeting.status = "completed"
 
@@ -1045,6 +1137,51 @@ async def generate_meeting_followup(
     }
 
 
+@router.post("/meetings/{meeting_id}/followup/send")
+def send_meeting_followup(
+    meeting_id: str,
+    payload: FollowUpSendRequest,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not payload.user_approved:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit user approval is required before sending follow-up emails.",
+        )
+
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    from app.services.email_service import (
+        EmailDeliveryError,
+        EmailNotConfiguredError,
+        send_followup_email,
+    )
+
+    sent_to: List[str] = []
+    for recipient in payload.recipients:
+        try:
+            send_followup_email(str(recipient), payload.subject.strip(), payload.body, meeting.title)
+            sent_to.append(str(recipient))
+        except EmailNotConfiguredError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        except EmailDeliveryError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+
+    db.add(
+        Notification(
+            workspace_id=meeting.workspace_id,
+            user_id=current_user.id,
+            type="followup_sent",
+            title="Follow-Up Email Sent",
+            message=f"Sent '{payload.subject.strip()}' to {', '.join(sent_to)}.",
+            link_url=f"/dashboard/meetings/{meeting.id}",
+        )
+    )
+    db.commit()
+    return {"sent": True, "recipients": sent_to}
+
+
 # --- Export Transcript (Markdown / JSON) ---
 @router.get("/meetings/{meeting_id}/export")
 def export_meeting_transcript(
@@ -1139,6 +1276,166 @@ async def meeting_transcription_ws(
             meeting.latency_stats_json = stats
             return stats
 
+        dg_ws = None
+        dg_task = None
+        dg_keepalive_task = None
+
+        async def _keepalive_deepgram():
+            nonlocal dg_ws
+            while dg_ws is not None:
+                await asyncio.sleep(4.0)
+                if dg_ws is None:
+                    break
+                try:
+                    await dg_ws.send(json.dumps({"type": "KeepAlive"}))
+                except Exception:
+                    break
+
+        async def _pump_deepgram_results():
+            nonlocal elapsed, dg_ws
+            if not dg_ws:
+                return
+            dg_db = SessionLocal()
+            try:
+                dg_meeting = dg_db.query(Meeting).filter(Meeting.id == meeting_id).first()
+                async for raw_msg in dg_ws:
+                    try:
+                        payload_dg = json.loads(raw_msg)
+                    except Exception:
+                        continue
+                    if payload_dg.get("type") != "Results":
+                        continue
+                    is_final_dg = bool(payload_dg.get("is_final", False))
+                    channel = payload_dg.get("channel") or {}
+                    alt = (channel.get("alternatives") or [{}])[0]
+                    transcript_txt = (alt.get("transcript") or "").strip()
+                    if not transcript_txt:
+                        continue
+
+                    words = alt.get("words") or []
+                    turns: List[Dict[str, Any]] = []
+                    if words and any("speaker" in w for w in words):
+                        curr_sp = int(words[0].get("speaker", 0))
+                        curr_words: List[str] = []
+                        curr_start = float(words[0].get("start", elapsed))
+                        for w in words:
+                            sp = int(w.get("speaker", curr_sp))
+                            tok = (w.get("punctuated_word") or w.get("word") or "").strip()
+                            if not tok:
+                                continue
+                            if sp != curr_sp and curr_words:
+                                turns.append({
+                                    "speaker_label": f"Speaker {curr_sp + 1}",
+                                    "text": " ".join(curr_words),
+                                    "start": curr_start,
+                                })
+                                curr_words = []
+                                curr_sp = sp
+                                curr_start = float(w.get("start", elapsed))
+                            curr_words.append(tok)
+                        if curr_words:
+                            turns.append({
+                                "speaker_label": f"Speaker {curr_sp + 1}",
+                                "text": " ".join(curr_words),
+                                "start": curr_start,
+                            })
+                    else:
+                        turns = [{"speaker_label": "Speaker 1", "text": transcript_txt, "start": elapsed}]
+
+                    telemetry = _record_latency(last_client_sent_at, 120)
+                    for turn in turns:
+                        sp_lbl = turn["speaker_label"]
+                        t_text = turn["text"]
+                        ts_val = float(turn.get("start", elapsed))
+                        participant = _ensure_participant(dg_db, meeting_id, sp_lbl)
+                        if is_final_dg:
+                            if _is_duplicate_segment(dg_db, meeting_id, sp_lbl, t_text):
+                                continue
+                            elapsed = max(elapsed + 1.0, ts_val + 1.0)
+                            seg = TranscriptSegment(
+                                meeting_id=meeting_id,
+                                speaker_label=sp_lbl,
+                                speaker_name=participant.display_name,
+                                text=t_text,
+                                language=dg_meeting.language if dg_meeting else "en",
+                                start_time_seconds=ts_val,
+                                end_time_seconds=ts_val + 2.0,
+                                is_final=True,
+                                confidence=float(alt.get("confidence", 0.94)),
+                                provider="deepgram",
+                            )
+                            dg_db.add(seg)
+                            await index_segment_embedding(dg_db, seg)
+                            participant.speaking_seconds += 2
+                            participant.utterance_count = (participant.utterance_count or 0) + 1
+                            participant.last_active_at = datetime.now(timezone.utc)
+                            if dg_meeting:
+                                record_speaker_activity(dg_db, dg_meeting, sp_lbl, participant.display_name, duration_seconds=2, confidence=seg.confidence)
+                            dg_db.commit()
+                            dg_db.refresh(seg)
+                            seg_id = seg.id
+                        else:
+                            seg_id = f"interim-{sp_lbl}"
+
+                        await websocket.send_json({
+                            "type": "transcript",
+                            "telemetry": telemetry,
+                            "segment": {
+                                "id": seg_id,
+                                "meeting_id": meeting_id,
+                                "speaker_label": sp_lbl,
+                                "speaker_name": participant.display_name,
+                                "text": t_text,
+                                "start_time_seconds": ts_val,
+                                "end_time_seconds": ts_val + 2.0,
+                                "is_final": is_final_dg,
+                                "confidence": float(alt.get("confidence", 0.94)),
+                                "provider": "deepgram",
+                                "is_demo": False,
+                            },
+                        })
+            except Exception as exc:
+                import logging
+                logging.getLogger("vinxa").warning("Deepgram stream closed/error: %s", exc)
+                try:
+                    await websocket.send_json({"type": "provider_error", "detail": f"Deepgram stream error: {exc}"})
+                except Exception:
+                    pass
+            finally:
+                dg_ws = None
+                dg_db.close()
+
+        async def _open_deepgram_stream() -> bool:
+            nonlocal dg_ws, dg_task, dg_keepalive_task
+            if not (stt.name == "deepgram" and settings.DEEPGRAM_API_KEY):
+                return False
+            dg_lang = "hi" if (meeting.language or "en") in ("hi", "hinglish") else ("multi" if meeting.language == "auto" else (meeting.language or "en"))
+            dg_url = (
+                f"wss://api.deepgram.com/v1/listen?model=nova-2&diarize=true"
+                f"&punctuate=true&smart_format=true&interim_results=true&language={dg_lang}"
+            )
+            try:
+                if dg_task is not None and not dg_task.done():
+                    dg_task.cancel()
+                if dg_keepalive_task is not None and not dg_keepalive_task.done():
+                    dg_keepalive_task.cancel()
+                dg_ws = await websockets.connect(
+                    dg_url,
+                    additional_headers={"Authorization": f"Token {settings.DEEPGRAM_API_KEY}"},
+                )
+                dg_task = asyncio.create_task(_pump_deepgram_results())
+                dg_keepalive_task = asyncio.create_task(_keepalive_deepgram())
+                return True
+            except Exception as exc:
+                dg_ws = None
+                await websocket.send_json({
+                    "type": "provider_error",
+                    "detail": f"Deepgram live stream connection failed: {exc}",
+                })
+                return False
+
+        await _open_deepgram_stream()
+
         while True:
             msg = await websocket.receive()
             if msg["type"] == "websocket.disconnect":
@@ -1148,6 +1445,23 @@ async def meeting_transcription_ws(
                 chunk_idx += 1
                 t0 = time.perf_counter()
                 audio_bytes = msg["bytes"]
+                if stt.name == "deepgram" and settings.DEEPGRAM_API_KEY:
+                    if dg_ws is None:
+                        await _open_deepgram_stream()
+                    if dg_ws is not None:
+                        try:
+                            await dg_ws.send(audio_bytes)
+                        except Exception:
+                            dg_ws = None
+                            if await _open_deepgram_stream() and dg_ws is not None:
+                                try:
+                                    await dg_ws.send(audio_bytes)
+                                except Exception as exc:
+                                    await websocket.send_json({
+                                        "type": "provider_error",
+                                        "detail": f"Deepgram stream send error: {exc}",
+                                    })
+                    continue
                 try:
                     result = await stt.transcribe_chunk(
                         audio_bytes=audio_bytes,
@@ -1156,46 +1470,56 @@ async def meeting_transcription_ws(
                     )
                     proc_ms = max(1, int((time.perf_counter() - t0) * 1000))
                     if result:
-                        if result.get("is_final", True) and _is_duplicate_segment(db, meeting.id, result["speaker_label"], result["text"]):
-                            await websocket.send_json({"type": "duplicate_skipped", "reason": "Duplicate segment prevented"})
-                            continue
-                        elapsed += 3.0
-                        participant = _ensure_participant(db, meeting.id, result["speaker_label"])
-                        seg = TranscriptSegment(
-                            meeting_id=meeting.id,
-                            speaker_label=result["speaker_label"],
-                            speaker_name=participant.display_name,
-                            text=result["text"],
-                            language=result.get("language", meeting.language),
-                            start_time_seconds=elapsed,
-                            end_time_seconds=elapsed + 3.0,
-                            is_final=result.get("is_final", True),
-                            confidence=result.get("confidence", 0.9),
-                            provider=result.get("provider", stt.name),
-                        )
+                        turns = result.get("turns") or [
+                            {"speaker_label": result["speaker_label"], "text": result["text"]}
+                        ]
                         telemetry = _record_latency(last_client_sent_at, proc_ms)
-                        if seg.is_final and not result.get("is_demo"):
-                            db.add(seg)
-                            await index_segment_embedding(db, seg)
-                            db.commit()
-                            db.refresh(seg)
-                        await websocket.send_json({
-                            "type": "transcript",
-                            "telemetry": telemetry,
-                            "segment": {
-                                "id": seg.id or str(uuid.uuid4()),
-                                "meeting_id": meeting.id,
-                                "speaker_label": seg.speaker_label,
-                                "speaker_name": seg.speaker_name,
-                                "text": seg.text,
-                                "start_time_seconds": seg.start_time_seconds,
-                                "end_time_seconds": seg.end_time_seconds,
-                                "is_final": seg.is_final,
-                                "confidence": seg.confidence,
-                                "provider": seg.provider,
-                                "is_demo": bool(result.get("is_demo")),
-                            },
-                        })
+                        for turn in turns:
+                            sp_turn_label = turn["speaker_label"]
+                            turn_text = turn["text"]
+                            if result.get("is_final", True) and _is_duplicate_segment(db, meeting.id, sp_turn_label, turn_text):
+                                await websocket.send_json({"type": "duplicate_skipped", "reason": "Duplicate segment prevented"})
+                                continue
+                            elapsed += 2.0
+                            participant = _ensure_participant(db, meeting.id, sp_turn_label)
+                            seg = TranscriptSegment(
+                                meeting_id=meeting.id,
+                                speaker_label=sp_turn_label,
+                                speaker_name=participant.display_name,
+                                text=turn_text,
+                                language=result.get("language", meeting.language),
+                                start_time_seconds=elapsed,
+                                end_time_seconds=elapsed + 2.0,
+                                is_final=result.get("is_final", True),
+                                confidence=result.get("confidence", 0.9),
+                                provider=result.get("provider", stt.name),
+                            )
+                            if seg.is_final and not result.get("is_demo"):
+                                db.add(seg)
+                                await index_segment_embedding(db, seg)
+                                participant.speaking_seconds += 2
+                                participant.utterance_count = (participant.utterance_count or 0) + 1
+                                participant.last_active_at = datetime.now(timezone.utc)
+                                record_speaker_activity(db, meeting, sp_turn_label, participant.display_name, duration_seconds=2, confidence=seg.confidence)
+                                db.commit()
+                                db.refresh(seg)
+                            await websocket.send_json({
+                                "type": "transcript",
+                                "telemetry": telemetry,
+                                "segment": {
+                                    "id": seg.id or str(uuid.uuid4()),
+                                    "meeting_id": meeting.id,
+                                    "speaker_label": seg.speaker_label,
+                                    "speaker_name": seg.speaker_name,
+                                    "text": seg.text,
+                                    "start_time_seconds": seg.start_time_seconds,
+                                    "end_time_seconds": seg.end_time_seconds,
+                                    "is_final": seg.is_final,
+                                    "confidence": seg.confidence,
+                                    "provider": seg.provider,
+                                    "is_demo": bool(result.get("is_demo")),
+                                },
+                            })
                 except Exception as exc:
                     await websocket.send_json({
                         "type": "provider_error",
@@ -1220,6 +1544,32 @@ async def meeting_transcription_ws(
                         continue
                     sp_lbl = data.get("speaker_label") or "Speaker 1"
                     is_final = bool(data.get("is_final", True))
+                    voice_emb = data.get("voice_embedding")
+                    speaker_detection_event: Optional[Dict[str, Any]] = None
+
+                    if is_final and isinstance(voice_emb, list) and len(voice_emb) >= 4 and not data.get("manual_override"):
+                        sp_res = resolve_speaker_for_utterance(
+                            db=db,
+                            meeting=meeting,
+                            embedding=voice_emb,
+                            fallback_label=sp_lbl,
+                            consent_granted=True,
+                        )
+                        sp_lbl = sp_res["speaker_label"]
+                        if sp_res["needs_confirmation"] and sp_res["status"] in ("new_speaker", "uncertain"):
+                            speaker_detection_event = {
+                                "type": "speaker_detected",
+                                "speaker_label": sp_res["speaker_label"],
+                                "display_name": sp_res["display_name"],
+                                "confidence": sp_res["confidence"],
+                                "status": sp_res["status"],
+                                "message": (
+                                    f"New Speaker Detected ({sp_res['display_name']}). Who is speaking?"
+                                    if sp_res["status"] == "new_speaker"
+                                    else f"Uncertain voice match ({int(sp_res['confidence'] * 100)}%). Is {sp_res['display_name']} speaking?"
+                                ),
+                            }
+
                     if is_final and _is_duplicate_segment(db, meeting.id, sp_lbl, text):
                         await websocket.send_json({"type": "duplicate_skipped", "reason": "Duplicate segment prevented"})
                         continue
@@ -1246,6 +1596,9 @@ async def meeting_transcription_ws(
                         db.add(seg)
                         await index_segment_embedding(db, seg)
                         participant.speaking_seconds += 3
+                        participant.utterance_count = (participant.utterance_count or 0) + 1
+                        participant.last_active_at = datetime.now(timezone.utc)
+                        record_speaker_activity(db, meeting, sp_lbl, participant.display_name, duration_seconds=3, confidence=float(data.get("confidence", 0.93)))
                         proc_ms = max(1, int((time.perf_counter() - t0) * 1000))
                         telemetry = _record_latency(data.get("client_sent_at"), proc_ms)
                         db.commit()
@@ -1273,6 +1626,8 @@ async def meeting_transcription_ws(
                             "is_demo": False,
                         },
                     })
+                    if speaker_detection_event:
+                        await websocket.send_json(speaker_detection_event)
                 elif evt_type == "run_demo_stream":
                     scenario = data.get("scenario", "meeting1")
                     script = DemoSTTProvider.SAMPLE_SCRIPTS.get(scenario, DemoSTTProvider.SAMPLE_SCRIPTS["meeting1"])
@@ -1316,6 +1671,9 @@ async def meeting_transcription_ws(
                         db.add(seg)
                         await index_segment_embedding(db, seg)
                         participant.speaking_seconds += 6
+                        participant.utterance_count = (participant.utterance_count or 0) + 1
+                        participant.last_active_at = datetime.now(timezone.utc)
+                        record_speaker_activity(db, meeting, line["speaker"], participant.display_name, duration_seconds=6, confidence=0.97)
                         proc_ms = max(1, int((time.perf_counter() - t0) * 1000))
                         telemetry = _record_latency(None, proc_ms)
                         db.commit()
@@ -1343,6 +1701,16 @@ async def meeting_transcription_ws(
     except WebSocketDisconnect:
         pass
     finally:
+        if dg_ws is not None:
+            try:
+                await dg_ws.send(json.dumps({"type": "CloseStream"}))
+                await dg_ws.close()
+            except Exception:
+                pass
+        if dg_keepalive_task is not None:
+            dg_keepalive_task.cancel()
+        if dg_task is not None:
+            dg_task.cancel()
         db.close()
 
 
@@ -1365,43 +1733,454 @@ def create_or_get_live_invite_link(
     if not meeting:
         raise HTTPException(status_code=404, detail="Meeting not found.")
 
-    existing = (
-        db.query(SharedMeeting)
-        .filter(SharedMeeting.meeting_id == meeting.id, SharedMeeting.is_active.is_(True))
-        .order_by(SharedMeeting.created_at.desc())
+    inv = (
+        db.query(MeetingInvitation)
+        .filter(MeetingInvitation.meeting_id == meeting.id, MeetingInvitation.is_active.is_(True))
+        .order_by(MeetingInvitation.created_at.desc())
         .first()
     )
-    if existing:
-        token = existing.share_token
-    else:
-        token = secrets.token_urlsafe(10)
-        db.add(
-            SharedMeeting(
-                meeting_id=meeting.id,
-                created_by=current_user.id,
-                share_token=token,
-                is_active=True,
-                include_transcript=True,
+    if inv:
+        token = inv.invite_token
+    elif meeting.invite_token:
+        token = meeting.invite_token
+        try:
+            db.add(
+                MeetingInvitation(
+                    meeting_id=meeting.id,
+                    created_by=current_user.id,
+                    invite_token=token,
+                    is_active=True,
+                )
             )
+            db.commit()
+        except Exception:
+            db.rollback()
+            existing_inv = (
+                db.query(MeetingInvitation)
+                .filter(MeetingInvitation.meeting_id == meeting.id, MeetingInvitation.is_active.is_(True))
+                .order_by(MeetingInvitation.created_at.desc())
+                .first()
+            )
+            if existing_inv:
+                token = existing_inv.invite_token
+    else:
+        existing_share = (
+            db.query(SharedMeeting)
+            .filter(SharedMeeting.meeting_id == meeting.id, SharedMeeting.is_active.is_(True))
+            .order_by(SharedMeeting.created_at.desc())
+            .first()
         )
-        db.commit()
+        token = existing_share.share_token if existing_share else secrets.token_urlsafe(12)
+        meeting.invite_token = token
+        try:
+            db.add(
+                MeetingInvitation(
+                    meeting_id=meeting.id,
+                    created_by=current_user.id,
+                    invite_token=token,
+                    is_active=True,
+                )
+            )
+            if not existing_share:
+                db.add(
+                    SharedMeeting(
+                        meeting_id=meeting.id,
+                        created_by=current_user.id,
+                        share_token=token,
+                        is_active=True,
+                        include_transcript=True,
+                    )
+                )
+            db.commit()
+        except Exception:
+            db.rollback()
+            existing_inv = (
+                db.query(MeetingInvitation)
+                .filter(MeetingInvitation.meeting_id == meeting.id, MeetingInvitation.is_active.is_(True))
+                .order_by(MeetingInvitation.created_at.desc())
+                .first()
+            )
+            if existing_inv:
+                token = existing_inv.invite_token
 
     return {
         "join_token": token,
         "join_url": f"{settings.FRONTEND_URL.rstrip('/')}/meet/{token}",
         "meeting_id": meeting.id,
         "meeting_title": meeting.title,
+        "is_locked": bool(meeting.is_locked),
+        "require_approval": bool(meeting.require_approval),
     }
+
+
+def _resolve_meeting_by_token(db: Session, token: str) -> Optional[Meeting]:
+    """Resolve a meeting from MeetingInvitation, SharedMeeting, or Meeting.invite_token, enforcing expiry."""
+    now = datetime.now(timezone.utc)
+    inv = (
+        db.query(MeetingInvitation)
+        .filter(MeetingInvitation.invite_token == token, MeetingInvitation.is_active.is_(True))
+        .first()
+    )
+    if inv:
+        if inv.expires_at:
+            exp = inv.expires_at if inv.expires_at.tzinfo else inv.expires_at.replace(tzinfo=timezone.utc)
+            if now > exp:
+                return None
+        return db.query(Meeting).filter(Meeting.id == inv.meeting_id).first()
+
+    share = (
+        db.query(SharedMeeting)
+        .filter(SharedMeeting.share_token == token, SharedMeeting.is_active.is_(True))
+        .first()
+    )
+    if share:
+        if share.expires_at:
+            exp = share.expires_at if share.expires_at.tzinfo else share.expires_at.replace(tzinfo=timezone.utc)
+            if now > exp:
+                return None
+        return db.query(Meeting).filter(Meeting.id == share.meeting_id).first()
+
+    return db.query(Meeting).filter(Meeting.invite_token == token).first()
+
+
+async def _broadcast_room(meeting_id: str, payload: Dict[str, Any], exclude_peer_id: Optional[str] = None) -> None:
+    room = LIVE_ROOMS.get(meeting_id, {})
+    for pid, info in list(room.items()):
+        if exclude_peer_id and pid == exclude_peer_id:
+            continue
+        try:
+            await info["ws"].send_json(payload)
+        except Exception:
+            pass
+
+
+@router.post("/meetings/{meeting_id}/invite-email")
+def send_meeting_invite_email(
+    meeting_id: str,
+    payload: InviteEmailRequest,
+    request: Request,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ws_id = get_user_workspace_id(db, current_user.id, x_workspace_id)
+    meeting = db.query(Meeting).filter(Meeting.id == meeting_id, Meeting.workspace_id == ws_id).first()
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting not found.")
+
+    inv_data = create_or_get_live_invite_link(meeting_id, x_workspace_id, current_user, db)
+    origin = request.headers.get("origin") or settings.FRONTEND_URL
+    join_url = f"{origin.rstrip('/')}/meet/{inv_data['join_token']}"
+
+    from app.services.email_service import EmailDeliveryError, EmailNotConfiguredError, send_followup_email
+
+    subject = f"Invitation: Join '{meeting.title}' on VINXA AI"
+    body = (
+        f"Hi,\n\n"
+        f"{current_user.full_name or current_user.email} invited you to join the live meeting '{meeting.title}'.\n\n"
+        f"Join Link: {join_url}\n\n"
+        f"{payload.message.strip() if payload.message else ''}\n"
+    ).strip()
+
+    sent_to: List[str] = []
+    for rec in payload.recipients:
+        try:
+            send_followup_email(str(rec), subject, body, meeting.title)
+            sent_to.append(str(rec))
+        except EmailNotConfiguredError as exc:
+            raise HTTPException(status_code=503, detail=str(exc))
+        except EmailDeliveryError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+    return {"sent": True, "recipients": sent_to, "join_url": join_url}
+
+
+@router.patch("/meetings/{meeting_id}/lock")
+async def update_meeting_lock(
+    meeting_id: str,
+    payload: MeetingLockRequest,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    meeting.is_locked = payload.is_locked
+    if payload.require_approval is not None:
+        meeting.require_approval = payload.require_approval
+    db.commit()
+    await _broadcast_room(
+        meeting.id,
+        {
+            "type": "meeting_lock_changed",
+            "is_locked": bool(meeting.is_locked),
+            "require_approval": bool(meeting.require_approval),
+        },
+    )
+    return {"is_locked": bool(meeting.is_locked), "require_approval": bool(meeting.require_approval)}
+
+
+@router.get("/meetings/{meeting_id}/room-state")
+def get_meeting_room_state(
+    meeting_id: str,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    requests = (
+        db.query(JoinRequest)
+        .filter(JoinRequest.meeting_id == meeting.id)
+        .order_by(JoinRequest.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    peers = [
+        {"peer_id": pid, "name": info["name"], "role": info["role"], "hand_raised": info.get("hand_raised", False)}
+        for pid, info in LIVE_ROOMS.get(meeting.id, {}).items()
+    ]
+    return {
+        "is_locked": bool(meeting.is_locked),
+        "require_approval": bool(meeting.require_approval),
+        "active_peers": peers,
+        "join_requests": [
+            {
+                "id": r.id,
+                "peer_id": r.peer_id,
+                "display_name": r.display_name,
+                "email": r.email,
+                "status": r.status,
+                "created_at": r.created_at,
+            }
+            for r in requests
+        ],
+    }
+
+
+@router.post("/meetings/{meeting_id}/join-requests/{request_id}/decision")
+async def decide_join_request(
+    meeting_id: str,
+    request_id: str,
+    payload: HostJoinDecisionRequest,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    jr = db.query(JoinRequest).filter(JoinRequest.id == request_id, JoinRequest.meeting_id == meeting.id).first()
+    if not jr:
+        raise HTTPException(status_code=404, detail="Join request not found.")
+
+    if payload.action in ("approve", "reject", "kick"):
+        status_map = {"approve": "approved", "reject": "rejected", "kick": "kicked"}
+        jr.status = status_map[payload.action]
+        jr.decided_by = current_user.id
+        jr.decided_at = datetime.now(timezone.utc)
+        db.commit()
+
+    room = LIVE_ROOMS.get(meeting.id, {})
+    target_peer = next((info for pid, info in room.items() if pid == jr.peer_id or info.get("request_id") == jr.id), None)
+
+    if payload.action == "kick" and target_peer:
+        try:
+            await target_peer["ws"].send_json({"type": "kicked", "detail": "You were removed by the host."})
+            await target_peer["ws"].close(code=4403)
+        except Exception:
+            pass
+    elif payload.action == "mute" and target_peer:
+        try:
+            await target_peer["ws"].send_json({"type": "force_mute", "detail": "The host muted your microphone."})
+        except Exception:
+            pass
+
+    await _broadcast_room(
+        meeting.id,
+        {
+            "type": "join_decision",
+            "request_id": jr.id,
+            "peer_id": jr.peer_id,
+            "display_name": jr.display_name,
+            "status": jr.status,
+            "action": payload.action,
+        },
+    )
+    return {"id": jr.id, "status": jr.status, "peer_id": jr.peer_id}
+
+
+@router.post("/meetings/{meeting_id}/peers/{peer_id}/moderate")
+async def moderate_active_peer(
+    meeting_id: str,
+    peer_id: str,
+    payload: HostJoinDecisionRequest,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    room = LIVE_ROOMS.get(meeting.id, {})
+    peer_info = room.get(peer_id)
+    if not peer_info:
+        raise HTTPException(status_code=404, detail="Participant is not currently connected.")
+
+    if payload.action == "mute":
+        await peer_info["ws"].send_json({"type": "force_mute", "detail": "The host muted your microphone."})
+        return {"ok": True, "action": "mute", "peer_id": peer_id}
+
+    if payload.action == "kick":
+        if peer_info.get("request_id"):
+            jr = db.query(JoinRequest).filter(JoinRequest.id == peer_info["request_id"]).first()
+            if jr:
+                jr.status = "kicked"
+                db.commit()
+        try:
+            await peer_info["ws"].send_json({"type": "kicked", "detail": "You were removed by the host."})
+            await peer_info["ws"].close(code=4403)
+        except Exception:
+            pass
+        return {"ok": True, "action": "kick", "peer_id": peer_id}
+
+    raise HTTPException(status_code=400, detail="Unsupported moderation action.")
+
+
+@router.post("/meet/{token}/request-join")
+async def request_join_meeting(
+    token: str,
+    payload: GuestJoinRequestCreate,
+    db: Session = Depends(get_db),
+):
+    meeting = _resolve_meeting_by_token(db, token)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting invite link is invalid or expired.")
+    if meeting.is_locked:
+        raise HTTPException(status_code=403, detail="This meeting is locked by the host.")
+
+    peer_id = uuid.uuid4().hex[:10]
+    initial_status = "pending" if meeting.require_approval else "approved"
+    jr = JoinRequest(
+        meeting_id=meeting.id,
+        peer_id=peer_id,
+        display_name=payload.display_name.strip()[:60],
+        email=str(payload.email) if payload.email else None,
+        status=initial_status,
+    )
+    db.add(jr)
+    db.commit()
+    db.refresh(jr)
+
+    await _broadcast_room(
+        meeting.id,
+        {
+            "type": "join_request_new",
+            "request": {
+                "id": jr.id,
+                "peer_id": jr.peer_id,
+                "display_name": jr.display_name,
+                "email": jr.email,
+                "status": jr.status,
+                "created_at": jr.created_at.isoformat() if jr.created_at else None,
+            },
+        },
+    )
+    return {
+        "request_id": jr.id,
+        "peer_id": jr.peer_id,
+        "status": jr.status,
+        "meeting_id": meeting.id,
+    }
+
+
+@router.get("/meet/{token}/request-status/{request_id}")
+def get_join_request_status(token: str, request_id: str, db: Session = Depends(get_db)):
+    meeting = _resolve_meeting_by_token(db, token)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting invite link is invalid or expired.")
+    jr = db.query(JoinRequest).filter(JoinRequest.id == request_id, JoinRequest.meeting_id == meeting.id).first()
+    if not jr:
+        raise HTTPException(status_code=404, detail="Join request not found.")
+    return {
+        "request_id": jr.id,
+        "peer_id": jr.peer_id,
+        "status": jr.status,
+        "is_locked": bool(meeting.is_locked),
+    }
+
+
+@router.get("/meetings/{meeting_id}/speakers", response_model=List[SpeakerProfileOut])
+def list_speaker_profiles(
+    meeting_id: str,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    return (
+        db.query(SpeakerProfile)
+        .filter(SpeakerProfile.meeting_id == meeting.id)
+        .order_by(SpeakerProfile.created_at)
+        .all()
+    )
+
+
+@router.post("/meetings/{meeting_id}/speakers/identify")
+def identify_speaker(
+    meeting_id: str,
+    payload: SpeakerIdentifyRequest,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    res = identify_speaker_by_embedding(
+        db=db,
+        meeting=meeting,
+        embedding=payload.embedding,
+        sample_seconds=payload.sample_seconds,
+        consent_granted=payload.consent_granted,
+    )
+    return {
+        "status": res["status"],
+        "confidence": res["confidence"],
+        "needs_confirmation": res["needs_confirmation"],
+        "message": res["message"],
+        "speaker_profile": SpeakerProfileOut.model_validate(res["speaker_profile"]),
+    }
+
+
+@router.post("/meetings/{meeting_id}/speakers/confirm", response_model=SpeakerProfileOut)
+def confirm_speaker(
+    meeting_id: str,
+    payload: SpeakerConfirmRequest,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    return confirm_or_rename_speaker(
+        db=db,
+        meeting=meeting,
+        speaker_label=payload.speaker_label,
+        new_name=payload.display_name,
+        confirm=payload.confirm,
+        merge_into_label=payload.merge_into_label,
+    )
+
+
+@router.delete("/meetings/{meeting_id}/speakers/{speaker_label}/embeddings")
+def remove_speaker_voiceprints(
+    meeting_id: str,
+    speaker_label: str,
+    x_workspace_id: Optional[str] = Header(default=None),
+    current_user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    meeting = _get_meeting_for_user(db, meeting_id, current_user.id, x_workspace_id)
+    deleted = delete_speaker_embeddings(db, meeting, speaker_label)
+    return {"deleted_embeddings": deleted, "speaker_label": speaker_label}
 
 
 @router.get("/meet/{token}")
 def get_live_meet_info(token: str, db: Session = Depends(get_db)):
-    share = db.query(SharedMeeting).filter(SharedMeeting.share_token == token, SharedMeeting.is_active.is_(True)).first()
-    if not share:
-        raise HTTPException(status_code=404, detail="Meeting invite link is invalid or expired.")
-    meeting = db.query(Meeting).filter(Meeting.id == share.meeting_id).first()
+    meeting = _resolve_meeting_by_token(db, token)
     if not meeting:
-        raise HTTPException(status_code=404, detail="Meeting not found.")
+        raise HTTPException(status_code=404, detail="Meeting invite link is invalid or expired.")
 
     segments = (
         db.query(TranscriptSegment)
@@ -1410,8 +2189,23 @@ def get_live_meet_info(token: str, db: Session = Depends(get_db)):
         .limit(40)
         .all()
     )
+    decisions = (
+        db.query(Decision)
+        .filter(Decision.meeting_id == meeting.id)
+        .order_by(Decision.created_at.desc())
+        .limit(10)
+        .all()
+    )
+    commitments = (
+        db.query(Commitment)
+        .filter(Commitment.meeting_id == meeting.id)
+        .order_by(Commitment.created_at.desc())
+        .limit(10)
+        .all()
+    )
+    risks_count = db.query(Risk).filter(Risk.meeting_id == meeting.id).count()
     room_peers = [
-        {"peer_id": pid, "name": info["name"], "role": info["role"]}
+        {"peer_id": pid, "name": info["name"], "role": info["role"], "hand_raised": info.get("hand_raised", False)}
         for pid, info in LIVE_ROOMS.get(meeting.id, {}).items()
     ]
     return {
@@ -1420,7 +2214,20 @@ def get_live_meet_info(token: str, db: Session = Depends(get_db)):
         "description": meeting.description,
         "template_type": meeting.template_type,
         "status": meeting.status,
+        "is_locked": bool(meeting.is_locked),
+        "require_approval": bool(meeting.require_approval),
         "active_peers": room_peers,
+        "decisions_count": len(decisions),
+        "commitments_count": len(commitments),
+        "risks_count": risks_count,
+        "recent_decisions": [
+            {"id": d.id, "title": d.title, "status": d.status, "speaker": d.speaker}
+            for d in decisions
+        ],
+        "recent_commitments": [
+            {"id": c.id, "task_description": c.task_description, "owner_name": c.owner_name, "deadline_label": c.deadline_label}
+            for c in commitments
+        ],
         "recent_segments": [
             {
                 "id": s.id,
@@ -1443,30 +2250,54 @@ async def live_meet_room_websocket(
     token: str,
     name: str = Query(default="Guest"),
     role: str = Query(default="guest"),
+    request_id: Optional[str] = Query(default=None),
 ):
     await websocket.accept()
     db = SessionLocal()
     peer_id = uuid.uuid4().hex[:10]
     meeting_id = None
     try:
-        share = db.query(SharedMeeting).filter(SharedMeeting.share_token == token, SharedMeeting.is_active.is_(True)).first()
-        if not share:
-            await websocket.send_json({"type": "error", "detail": "Invalid or revoked invite link."})
-            await websocket.close(code=1008)
-            return
-        meeting = db.query(Meeting).filter(Meeting.id == share.meeting_id).first()
+        meeting = _resolve_meeting_by_token(db, token)
         if not meeting:
+            await websocket.send_json({"type": "error", "detail": "Invalid or revoked invite link."})
             await websocket.close(code=1008)
             return
         meeting_id = meeting.id
         display_name = (name or "Guest").strip()[:60] or "Guest"
 
+        if role != "host":
+            if meeting.is_locked:
+                await websocket.send_json({"type": "error", "detail": "This meeting is locked by the host."})
+                await websocket.close(code=4403)
+                return
+            if meeting.require_approval:
+                if not request_id:
+                    await websocket.send_json({"type": "error", "detail": "Host approval required to join this meeting."})
+                    await websocket.close(code=4403)
+                    return
+                jr = (
+                    db.query(JoinRequest)
+                    .filter(JoinRequest.id == request_id, JoinRequest.meeting_id == meeting_id)
+                    .first()
+                )
+                if not jr or jr.status != "approved":
+                    await websocket.send_json({"type": "error", "detail": "Your join request has not been approved by the host."})
+                    await websocket.close(code=4403)
+                    return
+                peer_id = jr.peer_id or peer_id
+
         room = LIVE_ROOMS.setdefault(meeting_id, {})
         existing_peers = [
-            {"peer_id": pid, "name": info["name"], "role": info["role"]}
+            {"peer_id": pid, "name": info["name"], "role": info["role"], "hand_raised": info.get("hand_raised", False)}
             for pid, info in room.items()
         ]
-        room[peer_id] = {"ws": websocket, "name": display_name, "role": role}
+        room[peer_id] = {
+            "ws": websocket,
+            "name": display_name,
+            "role": role,
+            "hand_raised": False,
+            "request_id": request_id,
+        }
 
         await websocket.send_json({
             "type": "room_joined",
@@ -1507,6 +2338,55 @@ async def live_meet_room_websocket(
                             except Exception:
                                 pass
 
+            elif evt == "reaction":
+                emoji = (data.get("emoji") or "👍")[:8]
+                payload_out = {
+                    "type": "reaction",
+                    "peer_id": peer_id,
+                    "name": display_name,
+                    "emoji": emoji,
+                }
+                for pid, info in list(room.items()):
+                    try:
+                        await info["ws"].send_json(payload_out)
+                    except Exception:
+                        pass
+
+            elif evt == "hand_raise":
+                raised = bool(data.get("raised", False))
+                if peer_id in room:
+                    room[peer_id]["hand_raised"] = raised
+                payload_out = {
+                    "type": "hand_raise",
+                    "peer_id": peer_id,
+                    "name": display_name,
+                    "raised": raised,
+                }
+                for pid, info in list(room.items()):
+                    try:
+                        await info["ws"].send_json(payload_out)
+                    except Exception:
+                        pass
+
+            elif evt == "chat":
+                message_text = (data.get("text") or "").strip()[:1000]
+                if not message_text:
+                    continue
+                payload_out = {
+                    "type": "chat",
+                    "id": uuid.uuid4().hex[:10],
+                    "peer_id": peer_id,
+                    "name": display_name,
+                    "role": role,
+                    "text": message_text,
+                    "timestamp_seconds": float(data.get("timestamp_seconds", 0.0)),
+                }
+                for pid, info in list(room.items()):
+                    try:
+                        await info["ws"].send_json(payload_out)
+                    except Exception:
+                        pass
+
             elif evt == "transcript":
                 text = (data.get("text") or "").strip()
                 if not text:
@@ -1531,10 +2411,16 @@ async def live_meet_room_websocket(
                         is_final=True,
                         confidence=0.94,
                         provider=data.get("provider") or "webrtc-room",
+                        participant_id=peer_id,
                     )
                     db.add(seg)
                     await index_segment_embedding(db, seg)
                     participant.speaking_seconds += 3
+                    participant.utterance_count = (participant.utterance_count or 0) + 1
+                    participant.last_active_at = datetime.now(timezone.utc)
+                    sp_prof = record_speaker_activity(db, meeting, sp_lbl, display_name, duration_seconds=3, confidence=0.98)
+                    sp_prof.identification_status = "stream_identified"
+                    sp_prof.is_confirmed = True
                     db.commit()
                     db.refresh(seg)
                     seg_payload = {

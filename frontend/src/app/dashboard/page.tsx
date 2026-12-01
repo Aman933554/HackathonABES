@@ -199,6 +199,50 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* Clear 4-Step Workflow Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          {
+            step: "1",
+            title: "Start or Join Meeting",
+            desc: "Open Studio, invite teammates & capture mic/tab audio",
+            href: "/dashboard/meetings",
+          },
+          {
+            step: "2",
+            title: "Live Voice & Transcript",
+            desc: "Multi-speaker voice detection & real-time captions",
+            href: "/dashboard/meetings",
+          },
+          {
+            step: "3",
+            title: "AI Summary & Tasks",
+            desc: "Extract decisions, deadlines, risks & action items",
+            href: "/dashboard/commitments",
+          },
+          {
+            step: "4",
+            title: "Ask AI Copilot",
+            desc: "Search across all meetings with timestamped proof",
+            href: "/dashboard/copilot",
+          },
+        ].map((item) => (
+          <Link
+            key={item.step}
+            href={item.href}
+            className="glass-card p-3.5 hover:border-blue-500/40 transition-colors flex items-start gap-3"
+          >
+            <span className="w-6 h-6 rounded-lg bg-blue-500/20 border border-blue-500/30 text-blue-300 text-xs font-bold flex items-center justify-center shrink-0">
+              {item.step}
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white">{item.title}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">{item.desc}</p>
+            </div>
+          </Link>
+        ))}
+      </div>
+
       {/* Conflict Alert Banner */}
       {stats && stats.open_conflicts > 0 && (
         <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -220,59 +264,6 @@ export default function DashboardPage() {
           </Link>
         </div>
       )}
-
-      {/* Quick Action Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {[
-          {
-            href: "/dashboard/meetings?new=1",
-            title: "Start Live Recording",
-            desc: "Real-time STT + Latency HUD",
-            icon: Mic,
-            accent: "from-blue-500/20 to-cyan-500/10 border-blue-500/30 text-blue-300",
-          },
-          {
-            href: "/dashboard/compare",
-            title: "Compare Meetings",
-            desc: "Diff decisions & commitments",
-            icon: GitCompare,
-            accent: "from-violet-500/20 to-fuchsia-500/10 border-violet-500/30 text-violet-300",
-          },
-          {
-            href: "/dashboard/copilot",
-            title: "Ask AI Copilot",
-            desc: "Scoped cross-meeting RAG",
-            icon: Bot,
-            accent: "from-emerald-500/20 to-teal-500/10 border-emerald-500/30 text-emerald-300",
-          },
-          {
-            href: "/dashboard/judge-demo",
-            title: "Judge Demo Mode",
-            desc: "10-step guided tour",
-            icon: Sparkles,
-            accent: "from-amber-500/20 to-orange-500/10 border-amber-500/30 text-amber-300",
-          },
-        ].map((q) => {
-          const Icon = q.icon;
-          return (
-            <Link
-              key={q.href}
-              href={q.href}
-              className={`group p-3.5 rounded-2xl bg-gradient-to-br ${q.accent} border backdrop-blur-xl transition-all hover:scale-[1.01] hover:shadow-lg`}
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-black/30 border border-white/10 flex items-center justify-center shrink-0">
-                  <Icon className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-white truncate">{q.title}</div>
-                  <div className="text-[11px] text-slate-300/80 truncate">{q.desc}</div>
-                </div>
-              </div>
-            </Link>
-          );
-        })}
-      </div>
 
       {/* 6 KPI Stats */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">

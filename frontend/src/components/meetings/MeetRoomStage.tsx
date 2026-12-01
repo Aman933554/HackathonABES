@@ -23,11 +23,13 @@ import { Participant, TranscriptSegment } from "@/lib/api";
 import { useToast } from "@/context/ToastContext";
 import { Badge } from "@/components/ui/primitives";
 import { formatTimestamp } from "@/lib/utils";
+import { useVoiceActivity } from "@/lib/useVoiceActivity";
 
 export interface LiveRemotePeer {
   peer_id: string;
   name: string;
   role: string;
+  hand_raised?: boolean;
   stream?: MediaStream;
 }
 
@@ -43,6 +45,7 @@ interface MeetRoomStageProps {
   onCopyInviteLink?: () => void;
   inviteCopied?: boolean;
   remotePeers?: LiveRemotePeer[];
+  hostMicStream?: MediaStream | null;
   participants: Participant[];
   latestSegment: TranscriptSegment | null;
   interimSegment: TranscriptSegment | null;
@@ -54,31 +57,68 @@ interface MeetRoomStageProps {
 
 function RemotePeerTile({ peer }: { peer: LiveRemotePeer }) {
   const ref = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const { isSpeaking, level } = useVoiceActivity(peer.stream, true);
+
   useEffect(() => {
     if (ref.current && peer.stream) {
       ref.current.srcObject = peer.stream;
       ref.current.play().catch(() => {});
     }
+    if (audioRef.current && peer.stream && peer.stream.getAudioTracks().length > 0) {
+      audioRef.current.srcObject = peer.stream;
+      audioRef.current.play().catch(() => {});
+    }
   }, [peer.stream]);
 
   return (
-    <div className="relative rounded-2xl overflow-hidden bg-[#0D1324] border border-emerald-500/40 min-h-[190px] flex flex-col items-center justify-center">
+    <div
+      className={`relative rounded-2xl overflow-hidden bg-[#0D1324] border min-h-[190px] flex flex-col items-center justify-center transition-all ${
+        isSpeaking
+          ? "border-emerald-400 shadow-[0_0_28px_rgba(16,185,129,0.35)] ring-1 ring-emerald-400/50"
+          : "border-emerald-500/30"
+      }`}
+    >
       {peer.stream && peer.stream.getVideoTracks().length > 0 ? (
-        <video ref={ref} autoPlay playsInline className="w-full h-full object-cover max-h-[220px]" />
+        <video ref={ref} autoPlay muted playsInline className="w-full h-full object-cover max-h-[220px]" />
       ) : (
         <div className="flex flex-col items-center gap-2">
-          <div className="w-16 h-16 rounded-full bg-gradient-to-br from-emerald-500/40 to-blue-500/40 border border-emerald-400/40 flex items-center justify-center text-white font-bold text-xl">
+          <div
+            className={`w-16 h-16 rounded-full bg-gradient-to-br from-emerald-500/40 to-blue-500/40 border flex items-center justify-center text-white font-bold text-xl transition-transform ${
+              isSpeaking ? "scale-105 border-emerald-300" : "border-emerald-400/40"
+            }`}
+          >
             {peer.name[0]?.toUpperCase() || "G"}
           </div>
-          <span className="text-[11px] text-emerald-300">Live Guest Connected</span>
+          <span className="text-[11px] text-emerald-300">
+            {isSpeaking ? "Speaking..." : "Live Guest Connected"}
+          </span>
         </div>
       )}
-      {peer.stream && peer.stream.getVideoTracks().length === 0 && (
-        <audio ref={ref as unknown as React.RefObject<HTMLAudioElement>} autoPlay />
-      )}
-      <span className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur text-[11px] text-white border border-white/10">
+      <audio ref={audioRef} autoPlay playsInline className="hidden" />
+      <span className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur text-[11px] text-white border border-white/10 flex items-center gap-1.5">
+        <span
+          className={`w-2 h-2 rounded-full ${
+            isSpeaking ? "bg-emerald-400 animate-pulse" : "bg-slate-400"
+          }`}
+        />
         {peer.name} (Guest)
       </span>
+      {isSpeaking && (
+        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-semibold flex items-center gap-1">
+          <span className="flex items-end gap-0.5 h-3">
+            <span className="w-0.5 bg-emerald-400 rounded-full animate-pulse" style={{ height: `${Math.max(30, level)}%` }} />
+            <span className="w-0.5 bg-emerald-300 rounded-full animate-pulse" style={{ height: `${Math.max(50, Math.min(100, level + 20))}%` }} />
+            <span className="w-0.5 bg-emerald-400 rounded-full animate-pulse" style={{ height: `${Math.max(25, level)}%` }} />
+          </span>
+          Voice Active
+        </span>
+      )}
+      {peer.hand_raised && (
+        <span className="absolute top-2.5 right-2.5 px-2 py-1 rounded-full bg-amber-500/90 text-slate-950 text-[11px] font-semibold shadow-lg">
+          ✋ Hand Raised
+        </span>
+      )}
     </div>
   );
 }
@@ -112,6 +152,7 @@ export function MeetRoomStage({
   onCopyInviteLink,
   inviteCopied = false,
   remotePeers = [],
+  hostMicStream = null,
   participants,
   latestSegment,
   interimSegment,
@@ -129,6 +170,7 @@ export function MeetRoomStage({
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const { isSpeaking: hostSpeaking, level: hostVoiceLevel } = useVoiceActivity(hostMicStream, isRecording && !micMuted);
 
   const stopCamera = () => {
     camStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -339,11 +381,23 @@ export function MeetRoomStage({
             {/* Local User Tile */}
             <div
               className={`relative rounded-2xl overflow-hidden bg-[#0D1324] border min-h-[190px] flex flex-col items-center justify-center transition-all ${
-                isRecording && !micMuted
+                hostSpeaking
+                  ? "border-cyan-400 shadow-[0_0_28px_rgba(34,211,238,0.3)] ring-1 ring-cyan-400/50"
+                  : isRecording && !micMuted
                   ? "border-emerald-500/50 shadow-[0_0_24px_rgba(16,185,129,0.18)]"
                   : "border-white/10"
               }`}
             >
+              {hostSpeaking && (
+                <span className="absolute top-2.5 left-2.5 z-10 px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-[10px] font-semibold flex items-center gap-1">
+                  <span className="flex items-end gap-0.5 h-3">
+                    <span className="w-0.5 bg-cyan-400 rounded-full animate-pulse" style={{ height: `${Math.max(30, hostVoiceLevel)}%` }} />
+                    <span className="w-0.5 bg-cyan-300 rounded-full animate-pulse" style={{ height: `${Math.max(55, Math.min(100, hostVoiceLevel + 20))}%` }} />
+                    <span className="w-0.5 bg-cyan-400 rounded-full animate-pulse" style={{ height: `${Math.max(25, hostVoiceLevel)}%` }} />
+                  </span>
+                  Speaking
+                </span>
+              )}
               {camOn ? (
                 <video ref={camVideoRef} autoPlay muted playsInline className="w-full h-full object-cover max-h-[220px] scale-x-[-1]" />
               ) : (

@@ -19,6 +19,7 @@ import {
   Pause,
   Play,
   Printer,
+  Radio,
   RefreshCw,
   Search,
   Send,
@@ -48,6 +49,12 @@ import { useToast } from "@/context/ToastContext";
 import { Badge, Button, Card, Skeleton } from "@/components/ui/primitives";
 import { EvidenceData, EvidenceModal } from "@/components/ui/EvidenceModal";
 import { LiveRemotePeer, MeetRoomStage } from "@/components/meetings/MeetRoomStage";
+import {
+  InviteAndControlModal,
+  RoomActivePeerItem,
+  RoomJoinRequestItem,
+} from "@/components/meetings/InviteAndControlModal";
+import { estimatePitchHz, extractVoiceEmbeddingFromSpectrum } from "@/lib/useVoiceActivity";
 import { formatTimestamp } from "@/lib/utils";
 
 interface SpeechRecognitionAlternativeLike {
@@ -67,6 +74,7 @@ interface SpeechRecognitionLike {
   lang: string;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
   onerror: (() => void) | null;
+  onend: (() => void) | null;
   start: () => void;
   stop: () => void;
 }
@@ -87,7 +95,7 @@ export default function LiveMeetingStudioPage() {
   const [loading, setLoading] = useState(true);
 
   // Recording state
-  const [captureMode, setCaptureMode] = useState<"microphone" | "browser_tab" | "demo">("microphone");
+  const [captureMode, setCaptureMode] = useState<"microphone" | "browser_tab" | "mic_and_tab" | "demo">("microphone");
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -135,7 +143,7 @@ export default function LiveMeetingStudioPage() {
 
   // UI & Tabs
   const [transcriptSearch, setTranscriptSearch] = useState("");
-  const [activeRightTab, setActiveRightTab] = useState<"copilot" | "insights" | "summary" | "followup">("insights");
+  const [activeRightTab, setActiveRightTab] = useState<"copilot" | "insights" | "summary" | "followup">("summary");
   const [highlightCat, setHighlightCat] = useState<
     "Important Decision" | "Action Item" | "Question" | "Risk" | "General Highlight"
   >("Important Decision");
@@ -148,19 +156,68 @@ export default function LiveMeetingStudioPage() {
   const [followupType, setFollowupType] = useState<"email" | "minutes" | "client_summary" | "project_update" | "team_notification">("email");
   const [followupContent, setFollowupContent] = useState("");
   const [followupLoading, setFollowupLoading] = useState(false);
+  const [followupRecipients, setFollowupRecipients] = useState("");
+  const [followupSubject, setFollowupSubject] = useState("");
+  const [followupApproved, setFollowupApproved] = useState(false);
+  const [followupSending, setFollowupSending] = useState(false);
+
+  // AI Highlight suggestions
+  const [suggestedHighlights, setSuggestedHighlights] = useState<
+    Array<{
+      speaker: string;
+      transcript_segment: string;
+      category: "Important Decision" | "Action Item" | "Question" | "Risk" | "General Highlight";
+      timestamp_seconds: number;
+      note: string;
+    }>
+  >([]);
+  const [suggestingHighlights, setSuggestingHighlights] = useState(false);
 
   // Copilot state
   const [copilotInput, setCopilotInput] = useState("");
   const [copilotMessages, setCopilotMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
   const [copilotLoading, setCopilotLoading] = useState(false);
 
-  // Share modal
+  // Share & Room Control modal
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [hostMicStream, setHostMicStream] = useState<MediaStream | null>(null);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [isLocked, setIsLocked] = useState(false);
+  const [requireApproval, setRequireApproval] = useState(true);
+  const [joinRequests, setJoinRequests] = useState<RoomJoinRequestItem[]>([]);
+  const [roomActivePeers, setRoomActivePeers] = useState<RoomActivePeerItem[]>([]);
+  const [speakerProfiles, setSpeakerProfiles] = useState<
+    Array<{
+      id: string;
+      speaker_label: string;
+      display_name: string;
+      color: string;
+      speaking_seconds: number;
+      utterance_count: number;
+      confidence: number;
+      is_confirmed: boolean;
+      identification_status?: string;
+      last_active_at?: string | null;
+    }>
+  >([]);
+  const [speakerPrompt, setSpeakerPrompt] = useState<{
+    speaker_label: string;
+    display_name: string;
+    confidence: number;
+    message: string;
+  } | null>(null);
+  const [speakerPromptName, setSpeakerPromptName] = useState("");
+  const [speakerMergeTarget, setSpeakerMergeTarget] = useState("");
 
-  // Manual quick utterance
+  // Manual quick utterance & active speaker
   const [manualSpeaker, setManualSpeaker] = useState("Speaker 1");
+  const manualSpeakerRef = useRef("Speaker 1");
   const [manualText, setManualText] = useState("");
+
+  useEffect(() => {
+    manualSpeakerRef.current = manualSpeaker;
+  }, [manualSpeaker]);
 
   // Refs
   const wsRef = useRef<WebSocket | null>(null);
@@ -172,8 +229,21 @@ export default function LiveMeetingStudioPage() {
   const animFrameRef = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const speechRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const isRecordingRef = useRef<boolean>(false);
+  const isPausedRef = useRef<boolean>(false);
+  const utteranceFramesRef = useRef<number[][]>([]);
+  const lastFrameSampleAtRef = useRef<number>(0);
+  const analyserRef = useRef<AnalyserNode | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const elapsedRef = useRef<number>(0);
+
+  useEffect(() => {
+    isRecordingRef.current = isRecording;
+  }, [isRecording]);
+
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+  }, [isPaused]);
   const shouldReconnectRef = useRef<boolean>(false);
   const reconnectAttemptsRef = useRef<number>(0);
   const seenKeysRef = useRef<Set<string>>(new Set());
@@ -313,7 +383,28 @@ export default function LiveMeetingStudioPage() {
             setDiarizationStatus(msg.diarization_status || "active");
           } else if (msg.type === "duplicate_skipped") {
             setProcessingStatus("Deduplicated");
-          } else if (msg.type === "transcript" && msg.segment) {
+          } else if (msg.type === "speaker_detected") {
+            setSpeakerPrompt({
+              speaker_label: msg.speaker_label,
+              display_name: msg.display_name,
+              confidence: msg.confidence || 0.8,
+              message: msg.message || `New Speaker Detected (${msg.display_name}). Who is speaking?`,
+            });
+            setSpeakerPromptName(msg.display_name || msg.speaker_label);
+            loadSpeakers();
+          } else if (msg.type === "reaction" && msg.emoji) {
+        toast(`${msg.name || "Guest"} reacted ${msg.emoji}`, "info");
+      } else if (msg.type === "hand_raise") {
+        setRemotePeers((prev) =>
+          prev.map((p) => (p.peer_id === msg.peer_id ? { ...p, hand_raised: Boolean(msg.raised) } : p))
+        );
+        if (msg.raised) toast(`${msg.name || "Guest"} raised their hand ✋`, "info");
+      } else if (msg.type === "join_request_new" && msg.request) {
+        toast(`${msg.request.display_name} is waiting for host approval!`, "info");
+        loadRoomState();
+      } else if (msg.type === "join_decision" || msg.type === "meeting_lock_changed") {
+        loadRoomState();
+      } else if (msg.type === "transcript" && msg.segment) {
             setProcessingStatus("Streaming");
             if (msg.telemetry) {
               const clientSent = msg.telemetry.client_sent_at;
@@ -388,10 +479,12 @@ export default function LiveMeetingStudioPage() {
     audioCtxRef.current = ctx;
     const source = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
-    analyser.fftSize = 128;
+    analyser.fftSize = 1024;
+    analyserRef.current = analyser;
     source.connect(analyser);
 
     const dataArray = new Uint8Array(analyser.frequencyBinCount);
+    const timeArray = new Uint8Array(analyser.fftSize);
     const render = () => {
       const canvas = canvasRef.current;
       analyser.getByteFrequencyData(dataArray);
@@ -402,6 +495,19 @@ export default function LiveMeetingStudioPage() {
         if (dataArray[i] > peak) peak = dataArray[i];
       }
       const avg = sum / dataArray.length;
+      if (avg > 4) {
+        const now = Date.now();
+        if (now - lastFrameSampleAtRef.current > 80) {
+          lastFrameSampleAtRef.current = now;
+          analyser.getByteTimeDomainData(timeArray);
+          const pitchHz = estimatePitchHz(timeArray, ctx.sampleRate || 48000);
+          const vec = extractVoiceEmbeddingFromSpectrum(dataArray, 24, ctx.sampleRate || 48000, pitchHz);
+          utteranceFramesRef.current.push(vec);
+          if (utteranceFramesRef.current.length > 45) {
+            utteranceFramesRef.current.shift();
+          }
+        }
+      }
       if (peak > 245) setAudioQuality("Clipping");
       else if (avg < 4) setAudioQuality("Quiet");
       else setAudioQuality("Good");
@@ -410,9 +516,11 @@ export default function LiveMeetingStudioPage() {
         const c2d = canvas.getContext("2d");
         if (c2d) {
           c2d.clearRect(0, 0, canvas.width, canvas.height);
-          const barW = canvas.width / dataArray.length;
-          for (let i = 0; i < dataArray.length; i++) {
-            const h = (dataArray[i] / 255) * canvas.height;
+          const bars = 48;
+          const barW = canvas.width / bars;
+          for (let i = 0; i < bars; i++) {
+            const val = dataArray[Math.min(dataArray.length - 1, i * 2)];
+            const h = (val / 255) * canvas.height;
             c2d.fillStyle = i % 2 === 0 ? "#3B82F6" : "#8B5CF6";
             c2d.fillRect(i * barW, canvas.height - h, Math.max(2, barW - 2), h);
           }
@@ -443,21 +551,52 @@ export default function LiveMeetingStudioPage() {
           if (!text) continue;
           const activeWs = wsRef.current || ws;
           if (activeWs.readyState === WebSocket.OPEN) {
+            let voiceEmbedding: number[] | undefined;
+            if (res.isFinal) {
+              if (utteranceFramesRef.current.length === 0 && analyserRef.current) {
+                const bins = new Uint8Array(analyserRef.current.frequencyBinCount);
+                analyserRef.current.getByteFrequencyData(bins);
+                utteranceFramesRef.current.push(
+                  extractVoiceEmbeddingFromSpectrum(bins, 24, audioCtxRef.current?.sampleRate || 48000)
+                );
+              }
+              if (utteranceFramesRef.current.length > 0) {
+                const frames = utteranceFramesRef.current;
+                const dims = frames[0].length;
+                const avgVec = new Array<number>(dims).fill(0);
+                for (const f of frames) {
+                  for (let k = 0; k < dims; k++) avgVec[k] += f[k];
+                }
+                const norm = Math.sqrt(avgVec.reduce((acc, v) => acc + v * v, 0)) || 1;
+                voiceEmbedding = avgVec.map((v) => Number((v / norm).toFixed(5)));
+                utteranceFramesRef.current = [];
+              }
+            }
             activeWs.send(
               JSON.stringify({
                 type: "transcript",
-                speaker_label: manualSpeaker,
+                speaker_label: manualSpeakerRef.current,
                 text,
                 is_final: res.isFinal,
                 start_time_seconds: elapsedRef.current,
                 client_sent_at: Date.now(),
                 provider: "web-speech-assist",
+                voice_embedding: voiceEmbedding,
               })
             );
           }
         }
       };
       rec.onerror = () => {};
+      rec.onend = () => {
+        if (isRecordingRef.current && !isPausedRef.current) {
+          try {
+            rec.start();
+          } catch {
+            // ignore restart race
+          }
+        }
+      };
       rec.start();
       speechRecRef.current = rec;
     } catch {
@@ -465,15 +604,20 @@ export default function LiveMeetingStudioPage() {
     }
   };
 
-  const handleStartRecording = async (demoScenario?: "meeting1" | "meeting2") => {
-    if (!consentGranted) {
+  const handleStartRecording = async (
+    demoScenario?: "meeting1" | "meeting2",
+    explicitConsent?: boolean,
+    overrideSource?: "microphone" | "browser_tab" | "mic_and_tab" | "demo"
+  ) => {
+    if (!consentGranted && !explicitConsent) {
       toast("Please confirm the Recording Consent Notice first.", "error");
       return;
     }
 
     try {
-      const sourceToUse = demoScenario ? "demo" : captureMode;
-      await apiRequest(`/api/meetings/${id}/recording/start?recording_source=${sourceToUse}&consent_acknowledged=true`, {
+      const sourceToUse = demoScenario ? "demo" : (overrideSource ?? captureMode);
+      const backendSource = sourceToUse === "mic_and_tab" ? "browser_tab" : sourceToUse;
+      await apiRequest(`/api/meetings/${id}/recording/start?recording_source=${backendSource}&consent_acknowledged=true`, {
         method: "POST",
       });
 
@@ -485,7 +629,13 @@ export default function LiveMeetingStudioPage() {
       if (sourceToUse === "microphone") {
         let stream: MediaStream;
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: remotePeers.length > 0,
+              noiseSuppression: remotePeers.length > 0,
+              autoGainControl: true,
+            },
+          });
         } catch {
           setAudioConnStatus("denied");
           toast("Microphone permission denied. Please allow microphone access in Chrome/Edge.", "error");
@@ -494,6 +644,14 @@ export default function LiveMeetingStudioPage() {
         }
         setAudioConnStatus("active");
         streamRef.current = stream;
+        setHostMicStream(stream);
+        Object.values(hostPcsRef.current).forEach((pc) => {
+          stream.getTracks().forEach((t) => {
+            if (!pc.getSenders().some((s) => s.track === t)) {
+              pc.addTrack(t, stream);
+            }
+          });
+        });
         drawWaveformAndQuality(stream);
         const mr = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : undefined });
         mr.ondataavailable = async (ev) => {
@@ -520,9 +678,15 @@ export default function LiveMeetingStudioPage() {
       } else if (sourceToUse === "browser_tab") {
         let stream: MediaStream;
         try {
-          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: true,
+            systemAudio: "include",
+          } as DisplayMediaStreamOptions);
         } catch {
           setAudioConnStatus("denied");
+          setIsRecording(false);
+          setProcessingStatus("Idle");
           toast("Tab capture cancelled or denied. Select a Chrome/Edge tab and check 'Share tab audio'.", "error");
           ws.close();
           return;
@@ -530,6 +694,8 @@ export default function LiveMeetingStudioPage() {
         const audioTracks = stream.getAudioTracks();
         if (audioTracks.length === 0) {
           setAudioConnStatus("denied");
+          setIsRecording(false);
+          setProcessingStatus("Idle");
           toast("No audio track shared! Re-share and check 'Also share tab audio'.", "error");
           stream.getTracks().forEach((t) => t.stop());
           ws.close();
@@ -545,7 +711,13 @@ export default function LiveMeetingStudioPage() {
         const audioOnlyStream = new MediaStream(audioTracks);
         streamRef.current = stream;
         drawWaveformAndQuality(audioOnlyStream);
-        const mr = new MediaRecorder(audioOnlyStream);
+        const mr = new MediaRecorder(audioOnlyStream, {
+          mimeType: MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+            ? "audio/webm;codecs=opus"
+            : MediaRecorder.isTypeSupported("audio/webm")
+            ? "audio/webm"
+            : undefined,
+        });
         mr.ondataavailable = async (ev) => {
           if (ev.data.size > 0) {
             recordedChunksRef.current.push(ev.data);
@@ -561,8 +733,92 @@ export default function LiveMeetingStudioPage() {
             }
           }
         };
-        mr.start(1500);
+        mr.start(1000);
         mediaRecorderRef.current = mr;
+      } else if (sourceToUse === "mic_and_tab") {
+        let micStream: MediaStream;
+        let tabStream: MediaStream;
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch {
+          setAudioConnStatus("denied");
+          toast("Microphone permission denied. Allow microphone access in Chrome/Edge.", "error");
+          ws.close();
+          return;
+        }
+        try {
+          tabStream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: true,
+            systemAudio: "include",
+          } as DisplayMediaStreamOptions);
+        } catch {
+          micStream.getTracks().forEach((t) => t.stop());
+          setAudioConnStatus("denied");
+          toast("Tab capture cancelled. Select a tab and check 'Share tab audio'.", "error");
+          ws.close();
+          return;
+        }
+        const tabAudioTracks = tabStream.getAudioTracks();
+        if (tabAudioTracks.length === 0) {
+          micStream.getTracks().forEach((t) => t.stop());
+          tabStream.getTracks().forEach((t) => t.stop());
+          setAudioConnStatus("denied");
+          toast("No tab audio track shared! Re-share and check 'Share tab audio'.", "error");
+          ws.close();
+          return;
+        }
+        setAudioConnStatus("active");
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const mixCtx = new AudioCtx();
+        await mixCtx.resume().catch(() => {});
+        const dest = mixCtx.createMediaStreamDestination();
+        mixCtx.createMediaStreamSource(micStream).connect(dest);
+        mixCtx.createMediaStreamSource(new MediaStream(tabAudioTracks)).connect(dest);
+        const mixedStream = dest.stream;
+
+        streamRef.current = new MediaStream([
+          ...mixedStream.getAudioTracks(),
+          ...tabStream.getVideoTracks(),
+        ]);
+        setHostMicStream(micStream);
+        tabStream.getVideoTracks().forEach((vt) => {
+          vt.onended = () => {
+            micStream.getTracks().forEach((t) => t.stop());
+            mixCtx.close().catch(() => {});
+            toast("Browser tab sharing ended.", "info");
+            handleStopRecording();
+          };
+        });
+        drawWaveformAndQuality(mixedStream);
+        const mr = new MediaRecorder(mixedStream, {
+          mimeType: MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+            ? "audio/webm;codecs=opus"
+            : MediaRecorder.isTypeSupported("audio/webm")
+            ? "audio/webm"
+            : undefined,
+        });
+        mr.ondataavailable = async (ev) => {
+          if (ev.data.size > 0) {
+            recordedChunksRef.current.push(ev.data);
+            if (!sttIsDemo) {
+              const ab = await ev.data.arrayBuffer();
+              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                wsRef.current.send(JSON.stringify({ type: "audio_meta", client_sent_at: Date.now() }));
+                wsRef.current.send(ab);
+              } else {
+                pendingAudioBufferRef.current.push(ab);
+                setBufferedChunks(pendingAudioBufferRef.current.length);
+              }
+            }
+          }
+        };
+        mr.start(1000);
+        mediaRecorderRef.current = mr;
+        if (sttIsDemo) {
+          startWebSpeechAssist(ws);
+          toast("Mic + Tab mixed audio active!", "info");
+        }
       } else {
         setAudioConnStatus("active");
         setAudioQuality("Good");
@@ -632,6 +888,17 @@ export default function LiveMeetingStudioPage() {
       toast("AI Meeting Summary & Evidence-Grounded Intelligence extracted!", "success");
       await loadMeetingData();
       setActiveRightTab("summary");
+      if (!shareUrl) {
+        try {
+          const shareRes = await apiRequest<{ share_url: string }>(`/api/meetings/${id}/share`, {
+            method: "POST",
+            body: JSON.stringify({ include_transcript: true, expires_in_hours: 168 }),
+          });
+          setShareUrl(shareRes.share_url);
+        } catch {
+          // non-fatal if share creation fails
+        }
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : "Summary failed — recording & transcript preserved for retry.", "error");
       await loadMeetingData();
@@ -649,10 +916,85 @@ export default function LiveMeetingStudioPage() {
         body: JSON.stringify({ followup_type: followupType, tone: "executive" }),
       });
       setFollowupContent(res.content);
+      setFollowupSubject(`Follow-Up & Action Items — ${meeting?.title || "Meeting"}`);
+      setFollowupApproved(false);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Follow-up generation failed", "error");
     } finally {
       setFollowupLoading(false);
+    }
+  };
+
+  const handleSendFollowupEmail = async () => {
+    const recipients = followupRecipients
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (recipients.length === 0) {
+      toast("Enter at least one recipient email address.", "error");
+      return;
+    }
+    if (!followupApproved) {
+      toast("Explicit approval is required before sending.", "error");
+      return;
+    }
+    setFollowupSending(true);
+    try {
+      await apiRequest(`/api/meetings/${id}/followup/send`, {
+        method: "POST",
+        body: JSON.stringify({
+          recipients,
+          subject: followupSubject.trim() || `Follow-Up — ${meeting?.title || "Meeting"}`,
+          body: followupContent,
+          user_approved: followupApproved,
+        }),
+      });
+      toast(`Follow-up email sent to ${recipients.join(", ")}`, "success");
+      setFollowupApproved(false);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Failed to send follow-up email", "error");
+    } finally {
+      setFollowupSending(false);
+    }
+  };
+
+  const handleSuggestHighlights = async () => {
+    setSuggestingHighlights(true);
+    try {
+      const res = await apiRequest<{ suggestions: typeof suggestedHighlights }>(
+        `/api/meetings/${id}/highlights/suggest`,
+        { method: "POST" }
+      );
+      setSuggestedHighlights(res.suggestions || []);
+      if ((res.suggestions || []).length === 0) {
+        toast("Generate an AI Summary first to get smart highlight suggestions.", "info");
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not suggest highlights", "error");
+    } finally {
+      setSuggestingHighlights(false);
+    }
+  };
+
+  const handleSaveSuggestedHighlight = async (item: (typeof suggestedHighlights)[number]) => {
+    try {
+      const created = await apiRequest<Highlight>(`/api/meetings/${id}/highlights`, {
+        method: "POST",
+        body: JSON.stringify({
+          speaker: item.speaker,
+          transcript_segment: item.transcript_segment,
+          category: item.category,
+          timestamp_seconds: item.timestamp_seconds,
+          note: item.note,
+        }),
+      });
+      setHighlights((prev) => [...prev, created]);
+      setSuggestedHighlights((prev) =>
+        prev.filter((s) => s.transcript_segment !== item.transcript_segment)
+      );
+      toast(`Saved ${item.category} highlight`, "success");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Failed to save highlight", "error");
     }
   };
 
@@ -811,6 +1153,18 @@ export default function LiveMeetingStudioPage() {
       } else if (msg.type === "ice-candidate" && msg.candidate) {
         const pc = hostPcsRef.current[msg.from_peer_id];
         if (pc) await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+      } else if (msg.type === "reaction" && msg.emoji) {
+        toast(`${msg.name || "Guest"} reacted ${msg.emoji}`, "info");
+      } else if (msg.type === "hand_raise") {
+        setRemotePeers((prev) =>
+          prev.map((p) => (p.peer_id === msg.peer_id ? { ...p, hand_raised: Boolean(msg.raised) } : p))
+        );
+        if (msg.raised) toast(`${msg.name || "Guest"} raised their hand ✋`, "info");
+      } else if (msg.type === "join_request_new" && msg.request) {
+        toast(`${msg.request.display_name} is waiting for host approval!`, "info");
+        loadRoomState();
+      } else if (msg.type === "join_decision" || msg.type === "meeting_lock_changed") {
+        loadRoomState();
       } else if (msg.type === "transcript" && msg.segment) {
         const seg: TranscriptSegment = msg.segment;
         if (seg.is_final) {
@@ -826,16 +1180,135 @@ export default function LiveMeetingStudioPage() {
     };
   };
 
+  const loadRoomState = useCallback(async () => {
+    try {
+      const st = await apiRequest<{
+        is_locked: boolean;
+        require_approval: boolean;
+        active_peers: RoomActivePeerItem[];
+        join_requests: RoomJoinRequestItem[];
+      }>(`/api/meetings/${id}/room-state`);
+      setIsLocked(st.is_locked);
+      setRequireApproval(st.require_approval);
+      setRoomActivePeers(st.active_peers || []);
+      setJoinRequests(st.join_requests || []);
+    } catch {
+      // ignore if unready
+    }
+  }, [id]);
+
+  const loadSpeakers = useCallback(async () => {
+    try {
+      const list = await apiRequest<typeof speakerProfiles>(`/api/meetings/${id}/speakers`);
+      setSpeakerProfiles(list || []);
+    } catch {
+      // ignore
+    }
+  }, [id]);
+
+  useEffect(() => {
+    loadRoomState();
+    loadSpeakers();
+    apiRequest<{ join_token: string; join_url: string }>(`/api/meetings/${id}/invite-link`, {
+      method: "POST",
+    })
+      .then((res) => {
+        const finalUrl =
+          typeof window !== "undefined" ? `${window.location.origin}/meet/${res.join_token}` : res.join_url;
+        setLiveJoinUrl(finalUrl);
+        connectHostRoom(res.join_token);
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const handleConfirmSpeakerPrompt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!speakerPrompt) return;
+    const chosen = speakerPromptName.trim() || speakerPrompt.display_name;
+    try {
+      await apiRequest(`/api/meetings/${id}/speakers/confirm`, {
+        method: "POST",
+        body: JSON.stringify({
+          speaker_label: speakerPrompt.speaker_label,
+          display_name: chosen,
+          confirm: true,
+          merge_into_label: speakerMergeTarget || null,
+        }),
+      });
+      setManualSpeaker(speakerMergeTarget || speakerPrompt.speaker_label);
+      setSpeakerPrompt(null);
+      setSpeakerPromptName("");
+      setSpeakerMergeTarget("");
+      toast(`Confirmed speaker as ${chosen}`, "success");
+      loadMeetingData();
+      loadSpeakers();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not confirm speaker", "error");
+    }
+  };
+
+  const handleIdentifyVoiceSample = async () => {
+    const stream = streamRef.current;
+    if (!stream || stream.getAudioTracks().length === 0) {
+      toast("Start microphone recording first to sample a voice.", "error");
+      return;
+    }
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteFrequencyData(bins);
+      const embedding = extractVoiceEmbeddingFromSpectrum(bins, 32);
+      ctx.close().catch(() => {});
+
+      const res = await apiRequest<{
+        status: string;
+        confidence: number;
+        needs_confirmation: boolean;
+        message: string;
+        speaker_profile: { speaker_label: string; display_name: string };
+      }>(`/api/meetings/${id}/speakers/identify`, {
+        method: "POST",
+        body: JSON.stringify({ embedding, sample_seconds: 2.0, consent_granted: true }),
+      });
+
+      setManualSpeaker(res.speaker_profile.speaker_label);
+      loadSpeakers();
+      if (res.needs_confirmation) {
+        setSpeakerPrompt({
+          speaker_label: res.speaker_profile.speaker_label,
+          display_name: res.speaker_profile.display_name,
+          confidence: res.confidence,
+          message: res.message,
+        });
+        setSpeakerPromptName(res.speaker_profile.display_name);
+      } else {
+        toast(res.message, "info");
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Voice identification failed", "error");
+    }
+  };
+
   const handleCopyInviteLink = async () => {
     try {
       const res = await apiRequest<{ join_token: string; join_url: string }>(`/api/meetings/${id}/invite-link`, {
         method: "POST",
       });
-      setLiveJoinUrl(res.join_url);
+      const finalJoinUrl =
+        typeof window !== "undefined" ? `${window.location.origin}/meet/${res.join_token}` : res.join_url;
+      setLiveJoinUrl(finalJoinUrl);
       connectHostRoom(res.join_token);
-      await navigator.clipboard.writeText(res.join_url).catch(() => {});
+      await loadRoomState();
+      setInviteModalOpen(true);
+      await navigator.clipboard.writeText(finalJoinUrl).catch(() => {});
       setInviteCopied(true);
-      toast("Live Invite Link copied! Share it with anyone to join this meeting.", "success");
+      toast("Invite link copied! Manage QR, WhatsApp, Email & Waiting Room in modal.", "success");
       setTimeout(() => setInviteCopied(false), 3000);
     } catch (err) {
       toast(err instanceof Error ? err.message : "Could not generate invite link", "error");
@@ -894,7 +1367,13 @@ export default function LiveMeetingStudioPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           {!isRecording ? (
-            <Button size="sm" onClick={() => handleStartRecording()}>
+            <Button
+              size="sm"
+              onClick={() => {
+                if (!consentGranted) setConsentGranted(true);
+                handleStartRecording(undefined, true);
+              }}
+            >
               <Play className="w-3.5 h-3.5" /> Start Meeting
             </Button>
           ) : (
@@ -919,6 +1398,15 @@ export default function LiveMeetingStudioPage() {
             <option value="hi">Summary: Hindi</option>
             <option value="hinglish">Summary: Hinglish</option>
           </select>
+          <Button size="sm" variant="secondary" onClick={handleCopyInviteLink}>
+            <Users className="w-3.5 h-3.5" />
+            {inviteCopied ? "Invite Copied!" : "Invite & Room"}
+            {joinRequests.filter((r) => r.status === "pending").length > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold">
+                {joinRequests.filter((r) => r.status === "pending").length}
+              </span>
+            )}
+          </Button>
           <Button size="sm" variant="secondary" onClick={handleGenerateSummary} loading={summarizing}>
             <RefreshCw className="w-3.5 h-3.5" /> {summary ? "Regenerate AI Summary" : "Generate AI Summary"}
           </Button>
@@ -940,11 +1428,15 @@ export default function LiveMeetingStudioPage() {
           elapsedSeconds={elapsedSeconds}
           micMuted={micMuted}
           onToggleMic={handleToggleMic}
-          onStartMeeting={() => handleStartRecording()}
+          onStartMeeting={() => {
+            if (!consentGranted) setConsentGranted(true);
+            handleStartRecording(undefined, true);
+          }}
           onStopMeeting={handleStopRecording}
           onCopyInviteLink={handleCopyInviteLink}
           inviteCopied={inviteCopied}
           remotePeers={remotePeers}
+          hostMicStream={hostMicStream}
           participants={participants}
           latestSegment={segments.length > 0 ? segments[segments.length - 1] : null}
           interimSegment={interimSegment}
@@ -1035,7 +1527,8 @@ export default function LiveMeetingStudioPage() {
         </div>
       )}
 
-      {/* Phase 6: Synchronized AI Meeting Playback Bar */}
+      {/* Synchronized AI Meeting Playback Bar (shown after recording / when audio exists) */}
+      {!isRecording && (Boolean(meeting.audio_url) || meeting.status === "completed") && (
       <Card className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 no-print">
         <div className="flex items-center gap-3 flex-1">
           <Volume2 className="w-4 h-4 text-blue-400 shrink-0" />
@@ -1064,6 +1557,56 @@ export default function LiveMeetingStudioPage() {
           ))}
         </div>
       </Card>
+      )}
+
+      {/* New Speaker Detected / Confirmation Prompt */}
+      {speakerPrompt && (
+        <form
+          onSubmit={handleConfirmSpeakerPrompt}
+          className="glass-card p-3.5 border-amber-500/40 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print"
+        >
+          <div className="space-y-0.5">
+            <p className="text-xs font-bold text-amber-300">
+              {speakerPrompt.message} (Confidence: {Math.round(speakerPrompt.confidence * 100)}% • Unverified acoustic match)
+            </p>
+            <p className="text-[11px] text-slate-300">
+              Enter or confirm the speaker&apos;s name for this meeting:
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {speakerProfiles.length > 1 && (
+              <select
+                value={speakerMergeTarget}
+                onChange={(e) => {
+                  setSpeakerMergeTarget(e.target.value);
+                  const found = speakerProfiles.find((s) => s.speaker_label === e.target.value);
+                  if (found) setSpeakerPromptName(found.display_name);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-[#0D1221] border border-white/15 text-xs text-slate-200"
+              >
+                <option value="">New speaker ({speakerPrompt.speaker_label})</option>
+                {speakerProfiles
+                  .filter((s) => s.speaker_label !== speakerPrompt.speaker_label)
+                  .map((s) => (
+                    <option key={s.speaker_label} value={s.speaker_label}>
+                      Merge into {s.display_name} ({s.speaker_label})
+                    </option>
+                  ))}
+              </select>
+            )}
+            <input
+              value={speakerPromptName}
+              onChange={(e) => setSpeakerPromptName(e.target.value)}
+              placeholder="Who is speaking?"
+              className="px-3 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs text-white"
+            />
+            <Button type="submit" size="sm">Confirm</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setSpeakerPrompt(null)}>
+              Dismiss
+            </Button>
+          </div>
+        </form>
+      )}
 
       {/* 3-Panel Live Meeting Studio */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -1079,22 +1622,31 @@ export default function LiveMeetingStudioPage() {
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5">
               {[
                 { id: "microphone", label: "Mic", icon: Mic },
                 { id: "browser_tab", label: "Tab", icon: Monitor },
+                { id: "mic_and_tab", label: "Mic+Tab", icon: Radio },
                 { id: "demo", label: "Demo", icon: Sparkles },
               ].map((m) => {
                 const Icon = m.icon;
                 return (
                   <button
                     key={m.id}
-                    disabled={isRecording}
-                    onClick={() => setCaptureMode(m.id as typeof captureMode)}
+                    onClick={async () => {
+                      const nextMode = m.id as typeof captureMode;
+                      setCaptureMode(nextMode);
+                      if (isRecording && nextMode !== captureMode) {
+                        stopAllStreams();
+                        setIsRecording(false);
+                        setProcessingStatus("Processing");
+                        await handleStartRecording(undefined, true, nextMode);
+                      }
+                    }}
                     className={`py-2 px-1 rounded-lg border text-[11px] font-medium flex flex-col items-center gap-1 ${
                       captureMode === m.id
                         ? "bg-blue-600/20 border-blue-500 text-white"
-                        : "bg-white/[0.03] border-white/10 text-slate-400"
+                        : "bg-white/[0.03] border-white/10 text-slate-400 hover:border-white/25"
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -1104,9 +1656,32 @@ export default function LiveMeetingStudioPage() {
               })}
             </div>
 
-            {captureMode === "browser_tab" && (
+            {captureMode === "microphone" && (
+              <div className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 p-2 rounded-lg space-y-1.5">
+                <p>
+                  Mic mode captures your voice only. To capture YouTube/podcast or system audio, switch to <strong>Tab</strong> or <strong>Mic+Tab</strong>.
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setCaptureMode("browser_tab");
+                    if (isRecording) {
+                      stopAllStreams();
+                      setIsRecording(false);
+                      setProcessingStatus("Processing");
+                    }
+                    await handleStartRecording(undefined, true, "browser_tab");
+                  }}
+                  className="w-full py-1.5 px-2 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-colors"
+                >
+                  Capture YouTube / Tab Audio Now
+                </button>
+              </div>
+            )}
+
+            {(captureMode === "browser_tab" || captureMode === "mic_and_tab") && (
               <p className="text-[11px] text-blue-300 bg-blue-500/10 border border-blue-500/20 p-2 rounded-lg">
-                Desktop Chrome/Edge: When prompted, choose your meeting tab and check <strong>&ldquo;Share tab audio&rdquo;</strong>.
+                In Chrome/Edge: pick the YouTube <strong>Tab</strong> (check <strong>&ldquo;Share tab audio&rdquo;</strong>), or pick <strong>Entire Screen</strong> (check <strong>&ldquo;Share system audio&rdquo;</strong>) for background apps.
               </p>
             )}
 
@@ -1121,20 +1696,16 @@ export default function LiveMeetingStudioPage() {
             </label>
 
             {!isRecording ? (
-              <div className="space-y-2">
-                <Button className="w-full" onClick={() => handleStartRecording()}>
-                  <Play className="w-4 h-4" />
-                  {captureMode === "demo" ? "Start Demo Transcription" : "Start Live Recording"}
-                </Button>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => handleStartRecording("meeting1")}>
-                    Demo Mtg 1
-                  </Button>
-                  <Button size="sm" variant="secondary" onClick={() => handleStartRecording("meeting2")}>
-                    Demo Mtg 2
-                  </Button>
-                </div>
-              </div>
+              <Button
+                className="w-full"
+                onClick={() => {
+                  if (!consentGranted) setConsentGranted(true);
+                  handleStartRecording(undefined, true);
+                }}
+              >
+                <Play className="w-4 h-4" />
+                {captureMode === "demo" ? "Start Demo Transcription" : "Start Live Recording"}
+              </Button>
             ) : (
               <div className="grid grid-cols-2 gap-2">
                 <Button variant="secondary" onClick={handlePauseResume}>
@@ -1154,24 +1725,84 @@ export default function LiveMeetingStudioPage() {
                 <span>{isRecording ? "Capturing" : "Idle"}</span>
               </div>
             </div>
+
+            <div className="space-y-1.5 pt-1">
+              <span className="text-[11px] font-medium text-slate-300">Speaking as (1-Mic Switcher):</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {["Speaker 1", "Speaker 2", "Speaker 3"].map((sp) => (
+                  <button
+                    key={sp}
+                    type="button"
+                    onClick={() => setManualSpeaker(sp)}
+                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium transition-all ${
+                      manualSpeaker === sp
+                        ? "bg-violet-600/25 border-violet-500 text-white"
+                        : "bg-white/[0.03] border-white/10 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {sp}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
-          {/* Participants & Diarization */}
+          {/* Participants & Speaker Management */}
           <div className="space-y-2.5 pt-3 border-t border-white/[0.08]">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-violet-400" /> Speakers (Diarized)
+                <Users className="w-3.5 h-3.5 text-violet-400" /> Speakers ({speakerProfiles.length || participants.length})
               </span>
-              <span className="text-[10px] text-slate-500">Unverified AI</span>
+              <button
+                type="button"
+                onClick={handleIdentifyVoiceSample}
+                className="text-[10px] text-blue-400 hover:underline font-medium"
+                title="Detect speaker from live voice sample"
+              >
+                Detect Voice
+              </button>
             </div>
 
-            {participants.length === 0 ? (
+            {speakerProfiles.length === 0 && participants.length === 0 ? (
               <p className="text-xs text-slate-500">Speakers appear automatically as speech is transcribed.</p>
             ) : (
               <div className="space-y-2">
-                {participants.map((p) => (
-                  <div key={p.speaker_label} className="p-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-xs">
-                    {editingSpeaker === p.speaker_label ? (
+                {(speakerProfiles.length > 0
+                  ? speakerProfiles
+                  : participants.map((p) => ({
+                      id: p.id,
+                      speaker_label: p.speaker_label,
+                      display_name: p.display_name,
+                      color: "#3B82F6",
+                      speaking_seconds: p.speaking_seconds,
+                      utterance_count: 1,
+                      confidence: 0.9,
+                      is_confirmed: p.is_verified,
+                      identification_status: p.is_verified ? "confirmed" : "temporary_unconfirmed",
+                      last_active_at: null,
+                    }))
+                ).map((sp) => {
+                  const activeNowLabel =
+                    (interimSegment?.speaker_label ||
+                      (segments.length > 0 ? segments[segments.length - 1].speaker_label : "")) === sp.speaker_label;
+                  const statusLabel =
+                    sp.identification_status === "stream_identified"
+                      ? "Stream-ID"
+                      : sp.is_confirmed
+                      ? "Confirmed"
+                      : sp.identification_status === "voice_matched"
+                      ? "Voice Match"
+                      : "Unconfirmed";
+                  return (
+                  <div
+                    key={sp.speaker_label}
+                    className={`p-2 rounded-lg border text-xs transition-all ${
+                      isRecording && activeNowLabel
+                        ? "bg-emerald-500/10 border-emerald-400/50 shadow-[0_0_16px_rgba(16,185,129,0.2)]"
+                        : "bg-white/[0.03] border-white/[0.06]"
+                    }`}
+                  >
+                    {editingSpeaker === sp.speaker_label ? (
                       <div className="flex gap-1.5">
                         <input
                           value={speakerNewName}
@@ -1179,30 +1810,46 @@ export default function LiveMeetingStudioPage() {
                           className="flex-1 px-2 py-1 rounded bg-white/10 text-white text-xs"
                           placeholder="Enter name"
                         />
-                        <Button size="sm" onClick={() => handleRenameSpeaker(p.speaker_label)}>Save</Button>
+                        <Button size="sm" onClick={() => handleRenameSpeaker(sp.speaker_label)}>Save</Button>
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="font-medium text-white">{p.display_name}</div>
-                          <div className="text-[10px] text-slate-500">
-                            {p.speaker_label} • {p.is_verified ? "Verified" : "Unverified estimate"}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+                            style={{ backgroundColor: sp.color || "#3B82F6" }}
+                          >
+                            {sp.display_name[0]?.toUpperCase() || "S"}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-medium text-white truncate flex items-center gap-1.5">
+                              <span>{sp.display_name}</span>
+                              {isRecording && activeNowLabel && (
+                                <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-semibold animate-pulse">
+                                  Speaking
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              {sp.speaker_label} • {sp.speaking_seconds}s • {sp.utterance_count}x • {statusLabel} ({Math.round((sp.confidence || 0.9) * 100)}%)
+                            </div>
                           </div>
                         </div>
                         <button
                           onClick={() => {
-                            setEditingSpeaker(p.speaker_label);
-                            setSpeakerNewName(p.display_name);
+                            setEditingSpeaker(sp.speaker_label);
+                            setSpeakerNewName(sp.display_name);
                           }}
-                          className="text-slate-400 hover:text-blue-400"
-                          title="Rename speaker"
+                          className="text-slate-400 hover:text-blue-400 shrink-0"
+                          title="Rename or confirm speaker"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1211,7 +1858,13 @@ export default function LiveMeetingStudioPage() {
         {/* CENTER PANEL: Synchronized Transcript + Speaker Filter + Highlights */}
         <Card className="lg:col-span-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-white">Transcript & Audio Sync</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-white">Transcript &amp; Audio Sync</h2>
+              <Badge tone={uniqueSpeakers.length > 1 ? "emerald" : "blue"}>
+                {uniqueSpeakers.length || speakerProfiles.length || 0}{" "}
+                {(uniqueSpeakers.length || speakerProfiles.length) === 1 ? "Speaker" : "Speakers"} Detected
+              </Badge>
+            </div>
             <select
               value={highlightCat}
               onChange={(e) => setHighlightCat(e.target.value as typeof highlightCat)}
@@ -1334,11 +1987,58 @@ export default function LiveMeetingStudioPage() {
             </Button>
           </form>
 
-          {highlights.length > 0 && (
-            <div className="pt-3 border-t border-white/[0.08] space-y-2">
+          <div className="pt-3 border-t border-white/[0.08] space-y-2">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
                 <Bookmark className="w-3.5 h-3.5" /> Smart Highlights ({highlights.length})
               </h3>
+              <button
+                type="button"
+                onClick={handleSuggestHighlights}
+                disabled={suggestingHighlights}
+                className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 disabled:opacity-50"
+              >
+                <Sparkles className="w-3 h-3" />
+                {suggestingHighlights ? "Suggesting..." : "Suggest AI Highlights"}
+              </button>
+            </div>
+
+            {suggestedHighlights.length > 0 && (
+              <div className="space-y-1.5 max-h-36 overflow-y-auto p-2 rounded-xl bg-blue-500/5 border border-blue-500/20">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-300">
+                  AI-Suggested Highlights (Click + Save)
+                </p>
+                {suggestedHighlights.map((s, idx) => (
+                  <div
+                    key={`${s.timestamp_seconds}-${idx}`}
+                    className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10 text-xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => seekAudioAndScroll(s.timestamp_seconds)}
+                      className="flex-1 text-left min-w-0"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-blue-300 font-semibold">{s.category}</span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {formatTimestamp(s.timestamp_seconds)}
+                        </span>
+                      </div>
+                      <p className="text-slate-300 truncate">{s.transcript_segment}</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveSuggestedHighlight(s)}
+                      className="px-2 py-1 rounded-lg bg-blue-600/30 hover:bg-blue-600/50 text-blue-200 text-[10px] font-semibold shrink-0"
+                    >
+                      + Save
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {highlights.length > 0 && (
               <div className="space-y-1.5 max-h-36 overflow-y-auto">
                 {highlights.map((h) => (
                   <button
@@ -1354,16 +2054,16 @@ export default function LiveMeetingStudioPage() {
                   </button>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </Card>
 
         {/* RIGHT PANEL: Insights + Evidence Viewer, Summary, Follow-Ups, Copilot */}
         <Card className="lg:col-span-4 space-y-4">
           <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.08] no-print">
             {[
-              { id: "insights", label: "Evidence" },
               { id: "summary", label: "Summary" },
+              { id: "insights", label: "Actions" },
               { id: "followup", label: "Follow-Up" },
               { id: "copilot", label: "Copilot" },
             ].map((tab) => (
@@ -1597,13 +2297,49 @@ export default function LiveMeetingStudioPage() {
                 </Button>
               </div>
               {followupContent ? (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <textarea
-                    readOnly
                     value={followupContent}
-                    rows={16}
-                    className="w-full p-3 rounded-xl bg-black/40 border border-white/10 text-xs text-slate-200 font-mono"
+                    onChange={(e) => setFollowupContent(e.target.value)}
+                    rows={12}
+                    className="w-full p-3 rounded-xl bg-black/40 border border-white/10 text-xs text-slate-200 font-mono focus:outline-none focus:border-blue-500"
                   />
+                  {followupType === "email" && (
+                    <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
+                      <input
+                        type="text"
+                        value={followupRecipients}
+                        onChange={(e) => setFollowupRecipients(e.target.value)}
+                        placeholder="Recipients (comma-separated, e.g. alice@co.com)"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white"
+                      />
+                      <input
+                        type="text"
+                        value={followupSubject}
+                        onChange={(e) => setFollowupSubject(e.target.value)}
+                        placeholder="Email subject"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white"
+                      />
+                      <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={followupApproved}
+                          onChange={(e) => setFollowupApproved(e.target.checked)}
+                          className="mt-0.5 accent-blue-500"
+                        />
+                        <span>I have reviewed this draft and explicitly approve sending it via email.</span>
+                      </label>
+                      <Button
+                        size="sm"
+                        className="w-full"
+                        loading={followupSending}
+                        disabled={!followupApproved}
+                        onClick={handleSendFollowupEmail}
+                      >
+                        <Send className="w-3.5 h-3.5" /> Send Approved Email
+                      </Button>
+                    </div>
+                  )}
                   <Button
                     size="sm"
                     variant="secondary"
@@ -1662,6 +2398,18 @@ export default function LiveMeetingStudioPage() {
       </div>
 
       <EvidenceModal evidence={evidenceItem} onClose={() => setEvidenceItem(null)} />
+      <InviteAndControlModal
+        open={inviteModalOpen}
+        onClose={() => setInviteModalOpen(false)}
+        meetingId={id}
+        meetingTitle={meeting.title}
+        joinUrl={liveJoinUrl}
+        isLocked={isLocked}
+        requireApproval={requireApproval}
+        joinRequests={joinRequests}
+        activePeers={roomActivePeers}
+        onRefreshState={loadRoomState}
+      />
     </div>
   );
 }

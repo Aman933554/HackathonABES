@@ -13,6 +13,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  UserPlus,
   Video,
 } from "lucide-react";
 import { apiRequest, Meeting, Project } from "@/lib/api";
@@ -191,6 +192,22 @@ function MeetingsContent() {
     }
   };
 
+  const handleCopyInvite = async (meetingId: string) => {
+    try {
+      const res = await apiRequest<{ join_token?: string; join_url: string }>(`/api/meetings/${meetingId}/invite-link`, {
+        method: "POST",
+      });
+      const shareUrl =
+        res.join_token && typeof window !== "undefined"
+          ? `${window.location.origin}/meet/${res.join_token}`
+          : res.join_url;
+      await navigator.clipboard.writeText(shareUrl).catch(() => {});
+      toast(`Invite link copied: ${shareUrl}`, "success");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Could not copy invite link", "error");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -299,6 +316,15 @@ function MeetingsContent() {
                 <Link href={`/dashboard/meetings/${m.id}`}>
                   <Button size="sm">Open Studio</Button>
                 </Link>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handleCopyInvite(m.id)}
+                  title="Copy Guest Invite Link"
+                  className="text-blue-300 border-blue-500/30 hover:bg-blue-500/15"
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Invite
+                </Button>
                 <Button
                   size="sm"
                   variant="secondary"

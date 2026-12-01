@@ -1,7 +1,6 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { createClient } from "@supabase/supabase-js";
 import {
   apiRequest,
   AuthResponse,
@@ -10,15 +9,24 @@ import {
   UserProfile,
 } from "@/lib/api";
 
+export interface OtpSentResponse {
+  message: string;
+  email: string;
+  requires_verification: boolean;
+}
+
 interface AuthContextType {
   user: UserProfile | null;
   workspaceId: string | null;
   mode: string;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  signup: (email: string, password: string, fullName: string) => Promise<void>;
+  signup: (email: string, password: string, fullName: string) => Promise<OtpSentResponse>;
+  verifyEmailOtp: (email: string, code: string) => Promise<void>;
+  resendOtp: (email: string) => Promise<OtpSentResponse>;
+  sendLoginOtp: (email: string) => Promise<OtpSentResponse>;
+  verifyLoginOtp: (email: string, code: string) => Promise<void>;
   demoLogin: () => Promise<void>;
-  googleLogin: () => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 }
@@ -29,17 +37,15 @@ const AuthContext = createContext<AuthContextType>({
   mode: "local",
   loading: true,
   login: async () => {},
-  signup: async () => {},
+  signup: async () => ({ message: "", email: "", requires_verification: true }),
+  verifyEmailOtp: async () => {},
+  resendOtp: async () => ({ message: "", email: "", requires_verification: true }),
+  sendLoginOtp: async () => ({ message: "", email: "", requires_verification: true }),
+  verifyLoginOtp: async () => {},
   demoLogin: async () => {},
-  googleLogin: async () => {},
   logout: () => {},
   refreshUser: async () => {},
 });
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const supabaseAnon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-const supabaseClient =
-  supabaseUrl && supabaseAnon ? createClient(supabaseUrl, supabaseAnon) : null;
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -57,20 +63,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refreshUser = useCallback(async () => {
     const token = getStoredToken();
     if (!token) {
-      if (supabaseClient) {
-        const { data } = await supabaseClient.auth.getSession();
-        if (data.session?.access_token) {
-          setStoredToken(data.session.access_token);
-        } else {
-          setUser(null);
-          setLoading(false);
-          return;
-        }
-      } else {
-        setUser(null);
-        setLoading(false);
-        return;
-      }
+      setUser(null);
+      setLoading(false);
+      return;
     }
     try {
       const me = await apiRequest<AuthResponse>("/api/auth/me");
@@ -96,9 +91,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signup = async (email: string, password: string, full_name: string) => {
-    const res = await apiRequest<AuthResponse>("/api/auth/signup", {
+    return apiRequest<OtpSentResponse>("/api/auth/signup", {
       method: "POST",
       body: JSON.stringify({ email, password, full_name }),
+    });
+  };
+
+  const verifyEmailOtp = async (email: string, code: string) => {
+    const res = await apiRequest<AuthResponse>("/api/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ email, code }),
+    });
+    applyAuth(res);
+  };
+
+  const resendOtp = async (email: string) => {
+    return apiRequest<OtpSentResponse>("/api/auth/resend-otp", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  };
+
+  const sendLoginOtp = async (email: string) => {
+    return apiRequest<OtpSentResponse>("/api/auth/send-login-otp", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+  };
+
+  const verifyLoginOtp = async (email: string, code: string) => {
+    const res = await apiRequest<AuthResponse>("/api/auth/verify-login-otp", {
+      method: "POST",
+      body: JSON.stringify({ email, code }),
     });
     applyAuth(res);
   };
@@ -110,26 +134,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     applyAuth(res);
   };
 
-  const googleLogin = async () => {
-    if (!supabaseClient) {
-      throw new Error(
-        "Google OAuth requires NEXT_PUBLIC_SUPABASE_URL & NEXT_PUBLIC_SUPABASE_ANON_KEY. Use Email Login or Demo Mode right now."
-      );
-    }
-    const { error } = await supabaseClient.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: `${window.location.origin}/dashboard` },
-    });
-    if (error) throw error;
-  };
-
   const logout = () => {
-    if (supabaseClient) {
-      supabaseClient.auth.signOut().catch(() => {});
-    }
     setStoredToken(null);
     setUser(null);
     setWorkspaceId(null);
+    setMode("local");
   };
 
   return (
@@ -141,8 +150,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         login,
         signup,
+        verifyEmailOtp,
+        resendOtp,
+        sendLoginOtp,
+        verifyLoginOtp,
         demoLogin,
-        googleLogin,
         logout,
         refreshUser,
       }}
