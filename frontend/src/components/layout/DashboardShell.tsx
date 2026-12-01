@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  ArrowLeft,
   Activity,
   BarChart3,
   Bell,
@@ -45,8 +46,8 @@ const NAV_GROUPS = [
     items: [
       { href: "/dashboard", label: "Home", icon: LayoutDashboard },
       { href: "/dashboard/meetings", label: "Meetings", icon: Video },
-      { href: "/dashboard/commitments", label: "Tasks", icon: Target },
       { href: "/dashboard/decisions", label: "Decisions", icon: GitBranch },
+      { href: "/dashboard/commitments", label: "Tasks", icon: Target },
       { href: "/dashboard/copilot", label: "AI Copilot", icon: Bot },
       { href: "/dashboard/workspaces", label: "Team", icon: Layers },
     ],
@@ -288,6 +289,23 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             <button onClick={() => setMobileOpen(true)} className="lg:hidden text-slate-300 hover:text-white">
               <Menu className="w-5 h-5" />
             </button>
+
+            {pathname !== "/dashboard" && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== "undefined" && window.history.length > 1) {
+                    router.back();
+                  } else {
+                    router.push("/dashboard");
+                  }
+                }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-medium text-slate-200 transition-colors shrink-0"
+                title="Go Back"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back
+              </button>
+            )}
 
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
