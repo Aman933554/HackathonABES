@@ -41,27 +41,14 @@ import { cn } from "@/lib/utils";
 
 const NAV_GROUPS = [
   {
-    title: "Workspace",
+    title: "Menu",
     items: [
-      { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-      { href: "/dashboard/meetings", label: "Meetings & Studio", icon: Video },
-    ],
-  },
-  {
-    title: "Intelligence",
-    items: [
-      { href: "/dashboard/decisions", label: "Decisions & Conflicts", icon: GitBranch },
-      { href: "/dashboard/commitments", label: "Tasks & Commitments", icon: Target },
-      { href: "/dashboard/intelligence", label: "Questions & Risks", icon: AlertTriangle },
+      { href: "/dashboard", label: "Home", icon: LayoutDashboard },
+      { href: "/dashboard/meetings", label: "Meetings", icon: Video },
+      { href: "/dashboard/commitments", label: "Tasks", icon: Target },
+      { href: "/dashboard/decisions", label: "Decisions", icon: GitBranch },
       { href: "/dashboard/copilot", label: "AI Copilot", icon: Bot },
-      { href: "/dashboard/analytics", label: "Analytics", icon: BarChart3 },
-    ],
-  },
-  {
-    title: "Team & Settings",
-    items: [
-      { href: "/dashboard/workspaces", label: "Team & Workspaces", icon: Layers },
-      { href: "/dashboard/integrations", label: "Integrations", icon: Plug },
+      { href: "/dashboard/workspaces", label: "Team", icon: Layers },
     ],
   },
 ];
