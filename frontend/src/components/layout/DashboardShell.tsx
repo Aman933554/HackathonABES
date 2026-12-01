@@ -46,12 +46,12 @@ const NAV_GROUPS = [
     title: "Menu",
     items: [
       { href: "/", label: "Home", icon: Home },
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/dashboard/meetings", label: "Meetings", icon: Video },
       { href: "/dashboard/decisions", label: "Decisions", icon: GitBranch },
       { href: "/dashboard/commitments", label: "Tasks", icon: Target },
       { href: "/dashboard/copilot", label: "AI Copilot", icon: Bot },
       { href: "/dashboard/workspaces", label: "Team", icon: Layers },
+      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
     ],
   },
 ];
