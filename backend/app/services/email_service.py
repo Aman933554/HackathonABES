@@ -65,12 +65,12 @@ def _send_email(to_email: str, subject: str, text_body: str, html_body: str) -> 
 
     try:
         if settings.SMTP_PORT == 465:
-            with _IPv4SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
+            with _IPv4SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=5) as server:
                 server.login(settings.SMTP_USER.strip(), settings.SMTP_PASSWORD.strip())
                 server.send_message(msg)
         else:
             try:
-                with _IPv4SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
+                with _IPv4SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=5) as server:
                     server.ehlo()
                     if settings.SMTP_USE_TLS:
                         server.starttls()
@@ -79,7 +79,7 @@ def _send_email(to_email: str, subject: str, text_body: str, html_body: str) -> 
                     server.send_message(msg)
             except (OSError, TimeoutError):
                 # Fallback to implicit SSL on port 465 over IPv4 if port 587 is blocked
-                with _IPv4SMTP_SSL(settings.SMTP_HOST, 465, timeout=15) as server:
+                with _IPv4SMTP_SSL(settings.SMTP_HOST, 465, timeout=5) as server:
                     server.login(settings.SMTP_USER.strip(), settings.SMTP_PASSWORD.strip())
                     server.send_message(msg)
         logger.info("Sent email '%s' to %s", subject, to_email)

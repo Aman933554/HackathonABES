@@ -78,6 +78,11 @@ export default function SignUpPage() {
     setLoading(true);
     try {
       const res = await signup(email.trim(), password, fullName.trim());
+      if (!res.requires_verification) {
+        toast(res.message || "Account created! Please sign in.", "success");
+        router.push("/login");
+        return;
+      }
       setInfo(res.message);
       setStep("verify");
       toast("Verification code sent to your email!", "success");

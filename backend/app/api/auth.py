@@ -117,6 +117,18 @@ def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(status_code=503, detail=str(exc))
     except EmailDeliveryError as exc:
+        err_msg = str(exc).lower()
+        if any(tok in err_msg for tok in ("network is unreachable", "timed out", "connection refused", "errno 101")):
+            # Render Free Tier blocks outbound SMTP ports (25/465/587); activate account so signup works
+            user.email_verified = True
+            user.otp_code = None
+            user.otp_expires_at = None
+            db.commit()
+            return OtpSentResponse(
+                message="Account created! Outbound SMTP is blocked on this host, so your account was activated directly.",
+                email=user.email,
+                requires_verification=False,
+            )
         db.rollback()
         raise HTTPException(status_code=502, detail=str(exc))
 
