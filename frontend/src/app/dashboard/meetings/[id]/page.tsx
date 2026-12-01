@@ -1438,9 +1438,22 @@ export default function LiveMeetingStudioPage() {
             className="px-2 py-1.5 rounded-lg bg-[#0D1221] border border-white/10 text-xs text-slate-200"
             title="Summary Language"
           >
-            <option value="en">EN</option>
-            <option value="hi">HI</option>
+            <option value="en">English (EN)</option>
+            <option value="hi">Hindi (HI)</option>
             <option value="hinglish">Hinglish</option>
+            <option value="es">Spanish (ES)</option>
+            <option value="fr">French (FR)</option>
+            <option value="de">German (DE)</option>
+            <option value="pt">Portuguese (PT)</option>
+            <option value="ja">Japanese (JA)</option>
+            <option value="ko">Korean (KO)</option>
+            <option value="zh">Chinese (ZH)</option>
+            <option value="ar">Arabic (AR)</option>
+            <option value="bn">Bengali (BN)</option>
+            <option value="ta">Tamil (TA)</option>
+            <option value="te">Telugu (TE)</option>
+            <option value="mr">Marathi (MR)</option>
+            <option value="ur">Urdu (UR)</option>
           </select>
           <Button size="sm" variant="secondary" onClick={handleGenerateSummary} loading={summarizing}>
             <RefreshCw className="w-3.5 h-3.5" /> {summary ? "Regenerate" : "Summarize"}
