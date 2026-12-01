@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
 
     FRONTEND_URL: str = "http://localhost:3000"
-    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,https://hackathon-abes.vercel.app"
 
     # Database: defaults to local SQLite for zero-config startup; set DATABASE_URL for PostgreSQL/Supabase
     DATABASE_URL: str = ""

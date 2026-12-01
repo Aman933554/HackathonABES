@@ -2,12 +2,20 @@ const resolvedHost =
   typeof window !== "undefined" ? window.location.hostname : "localhost";
 const isHttps =
   typeof window !== "undefined" && window.location.protocol === "https:";
+const isLocalHost =
+  resolvedHost === "localhost" || resolvedHost === "127.0.0.1";
+
+const defaultApiUrl = isLocalHost
+  ? `http://${resolvedHost}:8000`
+  : "https://hackathonabes.onrender.com";
+const defaultWsUrl = isLocalHost
+  ? `${isHttps ? "wss" : "ws"}://${resolvedHost}:8000`
+  : "wss://hackathonabes.onrender.com";
 
 export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || `http://${resolvedHost}:8000`;
+  process.env.NEXT_PUBLIC_API_URL || defaultApiUrl;
 export const WS_BASE_URL =
-  process.env.NEXT_PUBLIC_WS_URL ||
-  `${isHttps ? "wss" : "ws"}://${resolvedHost}:8000`;
+  process.env.NEXT_PUBLIC_WS_URL || defaultWsUrl;
 
 export interface UserProfile {
   id: string;
