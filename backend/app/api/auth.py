@@ -1,8 +1,11 @@
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -321,3 +324,114 @@ def update_profile(
     db.commit()
     db.refresh(current_user)
     return ProfileOut.model_validate(current_user)
+
+
+def _resolve_backend_base(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}".rstrip("/")
+
+
+def _safe_frontend_origin(origin: str | None) -> str:
+    if origin:
+        cleaned = origin.strip().rstrip("/")
+        if cleaned in settings.cors_origin_list:
+            return cleaned
+    return settings.FRONTEND_URL.rstrip("/")
+
+
+@router.get("/auth/google/status")
+def google_oauth_status():
+    return {"google_oauth_configured": settings.is_google_oauth_configured}
+
+
+@router.get("/auth/google/login")
+def google_oauth_login(request: Request, origin: str | None = None):
+    if not settings.is_google_oauth_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Google Sign-In is not configured yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in backend/.env or Render Environment.",
+        )
+    redirect_uri = f"{_resolve_backend_base(request)}/api/auth/google/callback"
+    frontend_origin = _safe_frontend_origin(origin)
+    params = urlencode(
+        {
+            "client_id": settings.GOOGLE_CLIENT_ID.strip(),
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "access_type": "offline",
+            "prompt": "select_account",
+            "state": frontend_origin,
+        }
+    )
+    return RedirectResponse(url=f"https://accounts.google.com/o/oauth2/v2/auth?{params}")
+
+
+@router.get("/auth/google/callback")
+async def google_oauth_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    db: Session = Depends(get_db),
+):
+    frontend_origin = _safe_frontend_origin(state)
+    if error or not code:
+        return RedirectResponse(url=f"{frontend_origin}/login?google_error={error or 'cancelled'}")
+    if not settings.is_google_oauth_configured:
+        return RedirectResponse(url=f"{frontend_origin}/login?google_error=not_configured")
+
+    redirect_uri = f"{_resolve_backend_base(request)}/api/auth/google/callback"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            token_resp = await client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": settings.GOOGLE_CLIENT_ID.strip(),
+                    "client_secret": settings.GOOGLE_CLIENT_SECRET.strip(),
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+            )
+            token_resp.raise_for_status()
+            access_token = token_resp.json().get("access_token")
+            if not access_token:
+                return RedirectResponse(url=f"{frontend_origin}/login?google_error=token_missing")
+
+            info_resp = await client.get(
+                "https://www.googleapis.com/oauth2/v3/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            info_resp.raise_for_status()
+            info = info_resp.json()
+    except Exception:
+        return RedirectResponse(url=f"{frontend_origin}/login?google_error=oauth_failed")
+
+    email = (info.get("email") or "").lower().strip()
+    if not email:
+        return RedirectResponse(url=f"{frontend_origin}/login?google_error=no_email")
+
+    full_name = (info.get("name") or email.split("@")[0]).strip()
+    user = db.query(Profile).filter(Profile.email == email).first()
+    if not user:
+        user = Profile(
+            id=str(uuid.uuid4()),
+            email=email,
+            full_name=full_name,
+            password_hash=hash_password(secrets.token_urlsafe(24)),
+            role="owner",
+            email_verified=True,
+        )
+        db.add(user)
+    else:
+        user.email_verified = True
+        if not user.full_name:
+            user.full_name = full_name
+    db.commit()
+    db.refresh(user)
+
+    auth_res = _build_auth_response(db, user)
+    qs = urlencode({"google_token": auth_res.access_token, "workspace_id": auth_res.workspace_id})
+    return RedirectResponse(url=f"{frontend_origin}/login?{qs}")

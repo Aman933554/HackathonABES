@@ -56,6 +56,33 @@ def _send_email(to_email: str, subject: str, text_body: str, html_body: str) -> 
     from_addr = settings.SMTP_FROM_EMAIL.strip() or settings.SMTP_USER.strip()
     from_name = settings.SMTP_FROM_NAME.strip() or "VINXA AI"
 
+    if settings.RESEND_API_KEY.strip():
+        import httpx
+
+        resend_from = settings.RESEND_FROM_EMAIL.strip() or f"{from_name} <onboarding@resend.dev>"
+        try:
+            resp = httpx.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {settings.RESEND_API_KEY.strip()}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "from": resend_from,
+                    "to": [to_email],
+                    "subject": subject,
+                    "text": text_body,
+                    "html": html_body,
+                },
+                timeout=10.0,
+            )
+            resp.raise_for_status()
+            logger.info("Sent email '%s' to %s via Resend HTTPS", subject, to_email)
+            return
+        except Exception as exc:
+            logger.error("Resend HTTPS email failed for %s: %s", to_email, exc)
+            raise EmailDeliveryError(f"Failed to send email via Resend: {exc}") from exc
+
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = f"{from_name} <{from_addr}>"

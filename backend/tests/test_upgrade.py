@@ -367,7 +367,18 @@ def test_workspaces_crud_and_isolation():
                     "/api/auth/login",
                     json={"email": "outsider_upgrade@vinxa.ai", "password": "Password123!"},
                 )
-            outsider_token = signup.json()["access_token"]
+                outsider_token = signup.json()["access_token"]
+            else:
+                from app.db.database import SessionLocal
+                from app.db.models import Profile
+
+                db = SessionLocal()
+                u = db.query(Profile).filter(Profile.email == "outsider_upgrade@vinxa.ai").first()
+                otp_code = u.otp_code
+                db.close()
+                ver = await client.post("/api/auth/verify-email", json={"email": "outsider_upgrade@vinxa.ai", "code": otp_code})
+                assert ver.status_code == 200
+                outsider_token = ver.json()["access_token"]
             denied = await client.get(
                 "/api/meetings",
                 headers={"Authorization": f"Bearer {outsider_token}", "X-Workspace-Id": demo_ws_id},

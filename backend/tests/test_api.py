@@ -44,6 +44,22 @@ def test_health_and_provider_status():
     _run(scenario())
 
 
+def _signup_and_get_token_sync(email: str, password: str, full_name: str, client_res) -> str:
+    """Helper to verify OTP in test DB if signup returned OtpSentResponse."""
+    from app.db.database import SessionLocal
+    from app.db.models import Profile
+
+    if "access_token" in client_res:
+        return client_res["access_token"]
+    db = SessionLocal()
+    try:
+        user = db.query(Profile).filter(Profile.email == email).first()
+        assert user is not None and user.otp_code
+        return user.otp_code
+    finally:
+        db.close()
+
+
 def test_auth_signup_login_and_workspace_isolation():
     async def scenario():
         async with httpx.AsyncClient(
@@ -58,8 +74,13 @@ def test_auth_signup_login_and_workspace_isolation():
                     "/api/auth/login",
                     json={"email": "alice_test@vinxa.ai", "password": "Password123!"},
                 )
-            assert res_a.status_code in (200, 201)
-            token_a = res_a.json()["access_token"]
+                token_a = res_a.json()["access_token"]
+            else:
+                assert res_a.status_code in (200, 201)
+                otp_a = _signup_and_get_token_sync("alice_test@vinxa.ai", "Password123!", "Alice Tester", res_a.json())
+                ver_a = await client.post("/api/auth/verify-email", json={"email": "alice_test@vinxa.ai", "code": otp_a})
+                assert ver_a.status_code == 200
+                token_a = ver_a.json()["access_token"]
 
             m_res = await client.post(
                 "/api/meetings",
@@ -78,7 +99,13 @@ def test_auth_signup_login_and_workspace_isolation():
                     "/api/auth/login",
                     json={"email": "bob_test@vinxa.ai", "password": "Password123!"},
                 )
-            token_b = res_b.json()["access_token"]
+                token_b = res_b.json()["access_token"]
+            else:
+                assert res_b.status_code in (200, 201)
+                otp_b = _signup_and_get_token_sync("bob_test@vinxa.ai", "Password123!", "Bob Tester", res_b.json())
+                ver_b = await client.post("/api/auth/verify-email", json={"email": "bob_test@vinxa.ai", "code": otp_b})
+                assert ver_b.status_code == 200
+                token_b = ver_b.json()["access_token"]
             denied = await client.get(
                 f"/api/meetings/{meeting_id}",
                 headers={"Authorization": f"Bearer {token_b}"},
@@ -269,3 +296,53 @@ def test_websocket_live_transcription_and_demo_stream():
     finally:
         proc.terminate()
         proc.wait(timeout=5)
+
+
+def test_transcript_search_share_revoke_and_google_status():
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            login = await client.post("/api/auth/demo-login")
+            assert login.status_code == 200
+            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+            m = await client.post(
+                "/api/meetings",
+                headers=headers,
+                json={"title": "Budget Search Sync", "recording_source": "microphone", "consent_acknowledged": True},
+            )
+            assert m.status_code == 201
+            mid = m.json()["id"]
+
+            seg = await client.post(
+                f"/api/meetings/{mid}/segments",
+                headers=headers,
+                json={"speaker_label": "Speaker 1", "text": "Allocated forty thousand for cloud GPU.", "start_time_seconds": 42.0, "is_final": True},
+            )
+            assert seg.status_code == 201
+
+            srch = await client.get("/api/search?q=cloud%20GPU", headers=headers)
+            assert srch.status_code == 200
+            matches = srch.json().get("transcript_matches") or []
+            assert any(tm["meeting_id"] == mid and tm["start_time_seconds"] == 42.0 for tm in matches)
+
+            share = await client.post(f"/api/meetings/{mid}/share", headers=headers, json={"include_transcript": True})
+            assert share.status_code == 200
+            stoken = share.json()["share_token"]
+
+            pub_ok = await client.get(f"/api/shared/{stoken}")
+            assert pub_ok.status_code == 200
+
+            rev = await client.delete(f"/api/shared/{stoken}", headers=headers)
+            assert rev.status_code == 200
+            assert rev.json()["revoked"] is True
+
+            pub_gone = await client.get(f"/api/shared/{stoken}")
+            assert pub_gone.status_code == 404
+
+            gstat = await client.get("/api/auth/google/status")
+            assert gstat.status_code == 200
+            assert "google_oauth_configured" in gstat.json()
+
+    _run(scenario())

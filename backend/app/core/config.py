@@ -70,9 +70,24 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "VINXA AI"
     SMTP_USE_TLS: bool = True
 
+    # Google OAuth 2.0
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+
+    # Resend HTTPS Email (optional, bypasses Render SMTP port blocks)
+    RESEND_API_KEY: str = ""
+    RESEND_FROM_EMAIL: str = "VINXA AI <onboarding@resend.dev>"
+
     @property
     def is_smtp_configured(self) -> bool:
-        return bool(self.SMTP_HOST.strip() and self.SMTP_USER.strip() and self.SMTP_PASSWORD.strip())
+        return bool(
+            self.RESEND_API_KEY.strip()
+            or (self.SMTP_HOST.strip() and self.SMTP_USER.strip() and self.SMTP_PASSWORD.strip())
+        )
+
+    @property
+    def is_google_oauth_configured(self) -> bool:
+        return bool(self.GOOGLE_CLIENT_ID.strip() and self.GOOGLE_CLIENT_SECRET.strip())
 
     @property
     def cors_origin_list(self) -> List[str]:

@@ -320,6 +320,17 @@ export default function LiveMeetingStudioPage() {
     elapsedRef.current = elapsedSeconds;
   }, [elapsedSeconds]);
 
+  useEffect(() => {
+    const tParam = searchParams.get("t");
+    if (!loading && tParam && audioPlayerRef.current) {
+      const targetSec = Number(tParam);
+      if (!Number.isNaN(targetSec) && targetSec >= 0) {
+        audioPlayerRef.current.currentTime = targetSec;
+        setPlaybackTime(targetSec);
+      }
+    }
+  }, [loading, searchParams]);
+
   const stopAllStreams = () => {
     shouldReconnectRef.current = false;
     if (wsHeartbeatRef.current) {
@@ -1127,6 +1138,70 @@ export default function LiveMeetingStudioPage() {
     }
   };
 
+  const handleRevokeShare = async () => {
+    if (!shareUrl) return;
+    const token = shareUrl.split("/share/").pop()?.split("?")[0];
+    if (!token) return;
+    try {
+      await apiRequest(`/api/shared/${token}`, { method: "DELETE" });
+      setShareUrl(null);
+      toast("Share link revoked!", "info");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Failed to revoke share link", "error");
+    }
+  };
+
+  const handleDownloadTxt = async () => {
+    try {
+      const res = await apiRequest<{ filename: string; content: string }>(`/api/meetings/${id}/export?format=txt`);
+      const blob = new Blob([res.content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = (res.filename || "meeting_transcript").replace(/\.md$/, ".txt");
+      a.click();
+      URL.revokeObjectURL(url);
+      toast("Transcript TXT downloaded!", "success");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Export failed", "error");
+    }
+  };
+
+  const handleCopyNotes = () => {
+    const lines: string[] = [
+      `# ${meeting?.title || "Meeting Notes"}`,
+      "",
+      summary?.executive_summary ? `Summary:\n${summary.executive_summary}\n` : "",
+      decisions.length
+        ? `Decisions:\n${decisions.map((d) => `- ${d.title}: ${d.decision_value} (${d.status})`).join("\n")}\n`
+        : "",
+      commitments.length
+        ? `Action Items:\n${commitments.map((c) => `- [${c.status}] ${c.owner_name}: ${c.task_description} (Due: ${c.deadline_label})`).join("\n")}\n`
+        : "",
+      segments.length
+        ? `Transcript:\n${segments.map((s) => `[${formatTimestamp(s.start_time_seconds)}] ${s.speaker_name}: ${s.text}`).join("\n")}`
+        : "",
+    ].filter(Boolean);
+    navigator.clipboard.writeText(lines.join("\n"));
+    toast("Full meeting notes copied!", "success");
+  };
+
+  const handleDownloadActionsCsv = () => {
+    const rows = [
+      ["Owner", "Task", "Deadline", "Status"],
+      ...commitments.map((c) => [c.owner_name, c.task_description, c.deadline_label, c.status]),
+    ];
+    const csv = rows.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(meeting?.title || "meeting").slice(0, 30).replace(/\s+/g, "_")}_actions.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast("Action items CSV downloaded!", "success");
+  };
+
   const connectHostRoom = (joinToken: string) => {
     if (roomWsRef.current && roomWsRef.current.readyState === WebSocket.OPEN) return;
     const rws = new WebSocket(`${WS_BASE_URL}/api/ws/meet/${joinToken}/room?name=Host&role=host`);
@@ -1461,6 +1536,15 @@ export default function LiveMeetingStudioPage() {
           <Button size="sm" variant="outline" onClick={handleCreateShare} loading={sharing}>
             <Share2 className="w-3.5 h-3.5" /> Share
           </Button>
+          <Button size="sm" variant="outline" onClick={handleCopyNotes} title="Copy Meeting Notes">
+            <Copy className="w-3.5 h-3.5" /> Copy
+          </Button>
+          <Button size="sm" variant="outline" onClick={handleDownloadTxt} title="Download Transcript TXT">
+            TXT
+          </Button>
+          <Button size="sm" variant="outline" onClick={handleDownloadActionsCsv} title="Download Action Items CSV">
+            CSV
+          </Button>
           <Button size="sm" variant="outline" onClick={() => window.print()}>
             <Printer className="w-3.5 h-3.5" /> PDF
           </Button>
@@ -1523,16 +1607,21 @@ export default function LiveMeetingStudioPage() {
           <span className="text-emerald-200 truncate">
             Public Read-Only Link: <strong className="font-mono">{shareUrl}</strong>
           </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              navigator.clipboard.writeText(shareUrl);
-              toast("Share link copied!", "success");
-            }}
-          >
-            <Copy className="w-3.5 h-3.5" /> Copy
-          </Button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                navigator.clipboard.writeText(shareUrl);
+                toast("Share link copied!", "success");
+              }}
+            >
+              <Copy className="w-3.5 h-3.5" /> Copy
+            </Button>
+            <Button size="sm" variant="danger" onClick={handleRevokeShare}>
+              Revoke
+            </Button>
+          </div>
         </div>
       )}
 

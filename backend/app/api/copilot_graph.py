@@ -18,6 +18,7 @@ from app.db.models import (
     Project,
     Risk,
     Task,
+    TranscriptSegment,
     UnresolvedQuestion,
 )
 from app.schemas.schemas import CopilotChatRequest, CopilotChatResponse
@@ -174,12 +175,35 @@ def global_search(
     decisions = db.query(Decision).filter(Decision.workspace_id == ws_id, (Decision.title.ilike(like) | Decision.description.ilike(like))).limit(8).all()
     commitments = db.query(Commitment).filter(Commitment.workspace_id == ws_id, Commitment.task_description.ilike(like)).limit(8).all()
     questions = db.query(UnresolvedQuestion).filter(UnresolvedQuestion.workspace_id == ws_id, UnresolvedQuestion.question.ilike(like)).limit(8).all()
+    ws_meetings = {m.id: m.title for m in db.query(Meeting.id, Meeting.title).filter(Meeting.workspace_id == ws_id).all()}
+    transcript_rows = (
+        db.query(TranscriptSegment)
+        .filter(
+            TranscriptSegment.meeting_id.in_(list(ws_meetings.keys()) or ["none"]),
+            TranscriptSegment.is_final.is_(True),
+            TranscriptSegment.text.ilike(like),
+        )
+        .order_by(TranscriptSegment.start_time_seconds.asc())
+        .limit(10)
+        .all()
+    )
 
     return {
         "meetings": [{"id": m.id, "title": m.title, "status": m.status} for m in meetings],
         "decisions": [{"id": d.id, "title": d.title, "value": d.decision_value, "status": d.status, "meeting_id": d.meeting_id} for d in decisions],
         "commitments": [{"id": c.id, "task": c.task_description, "owner": c.owner_name, "status": c.status} for c in commitments],
         "questions": [{"id": uq.id, "question": uq.question, "status": uq.status} for uq in questions],
+        "transcript_matches": [
+            {
+                "id": s.id,
+                "meeting_id": s.meeting_id,
+                "meeting_title": ws_meetings.get(s.meeting_id, "Meeting"),
+                "speaker_name": s.speaker_name,
+                "text": s.text,
+                "start_time_seconds": s.start_time_seconds,
+            }
+            for s in transcript_rows
+        ],
     }
 
 

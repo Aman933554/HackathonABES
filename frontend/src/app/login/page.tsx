@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
-import { apiRequest } from "@/lib/api";
+import { API_BASE_URL, apiRequest, setActiveWorkspaceId, setStoredToken } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -44,7 +44,42 @@ export default function LoginPage() {
     apiRequest<{ smtp_configured: boolean }>("/api/auth/email-status")
       .then((res) => setSmtpConfigured(res.smtp_configured))
       .catch(() => setSmtpConfigured(null));
-  }, []);
+
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const googleToken = params.get("google_token");
+      const googleWs = params.get("workspace_id");
+      const googleErr = params.get("google_error");
+      if (googleToken) {
+        setStoredToken(googleToken);
+        if (googleWs) setActiveWorkspaceId(googleWs);
+        toast("Signed in with Google!", "success");
+        window.location.href = "/dashboard";
+      } else if (googleErr) {
+        setError(
+          googleErr === "not_configured"
+            ? "Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET."
+            : "Google Sign-In was cancelled or failed. Please try again."
+        );
+      }
+    }
+  }, [toast]);
+
+  const handleGoogleSignIn = async () => {
+    setError("");
+    try {
+      const statusRes = await apiRequest<{ google_oauth_configured: boolean }>("/api/auth/google/status");
+      if (!statusRes.google_oauth_configured) {
+        setError(
+          "Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Render Environment / backend/.env."
+        );
+        return;
+      }
+      window.location.href = `${API_BASE_URL}/api/auth/google/login?origin=${encodeURIComponent(window.location.origin)}`;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not start Google Sign-In.");
+    }
+  };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -374,6 +409,20 @@ export default function LoginPage() {
           <span className="px-3 text-xs text-slate-500">OR</span>
           <div className="flex-grow border-t border-white/10" />
         </div>
+
+        <button
+          type="button"
+          onClick={handleGoogleSignIn}
+          className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-sm font-semibold transition-all"
+        >
+          <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+          </svg>
+          Continue with Google
+        </button>
 
         <button
           onClick={handleDemo}

@@ -67,6 +67,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     meetings: Array<{ id: string; title: string; status: string }>;
     decisions: Array<{ id: string; title: string; value: string; meeting_id: string }>;
     commitments: Array<{ id: string; task: string; owner: string }>;
+    transcript_matches?: Array<{
+      id: string;
+      meeting_id: string;
+      meeting_title: string;
+      speaker_name: string;
+      text: string;
+      start_time_seconds: number;
+    }>;
   } | null>(null);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -356,9 +364,27 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       <span className="text-emerald-400 font-semibold">Commitment ({c.owner}):</span> {c.task}
                     </Link>
                   ))}
+                  {(searchResults.transcript_matches || []).map((tm) => {
+                    const mins = String(Math.floor(tm.start_time_seconds / 60)).padStart(2, "0");
+                    const secs = String(Math.floor(tm.start_time_seconds % 60)).padStart(2, "0");
+                    return (
+                      <Link
+                        key={tm.id}
+                        href={`/dashboard/meetings/${tm.meeting_id}?t=${Math.floor(tm.start_time_seconds)}`}
+                        onClick={() => setSearchQuery("")}
+                        className="block p-2 rounded-lg hover:bg-white/[0.06] text-xs"
+                      >
+                        <span className="text-amber-300 font-mono mr-1.5">[{mins}:{secs}]</span>
+                        <span className="text-slate-300 font-semibold">{tm.meeting_title}</span>
+                        <span className="text-slate-400"> • {tm.speaker_name}: </span>
+                        <span className="text-slate-200">{tm.text}</span>
+                      </Link>
+                    );
+                  })}
                   {searchResults.meetings.length === 0 &&
                     searchResults.decisions.length === 0 &&
-                    searchResults.commitments.length === 0 && (
+                    searchResults.commitments.length === 0 &&
+                    (searchResults.transcript_matches || []).length === 0 && (
                       <p className="text-xs text-slate-500 py-2">No matching records found.</p>
                     )}
                 </div>
