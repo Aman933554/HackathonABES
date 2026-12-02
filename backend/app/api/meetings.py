@@ -662,6 +662,7 @@ def get_meeting_audio(
 def start_recording(
     meeting_id: str,
     recording_source: Optional[str] = None,
+    language: Optional[str] = None,
     consent_acknowledged: bool = True,
     x_workspace_id: Optional[str] = Header(default=None),
     current_user: Profile = Depends(get_current_user),
@@ -677,6 +678,8 @@ def start_recording(
     meeting.consent_acknowledged = True
     if recording_source in ("microphone", "browser_tab", "demo"):
         meeting.recording_source = recording_source
+    if language and language.strip():
+        meeting.language = language.strip().lower()
     if not meeting.started_at:
         meeting.started_at = datetime.now(timezone.utc)
     db.commit()
@@ -1409,9 +1412,11 @@ async def meeting_transcription_ws(
             nonlocal dg_ws, dg_task, dg_keepalive_task
             if not (stt.name == "deepgram" and settings.DEEPGRAM_API_KEY):
                 return False
-            dg_lang = "hi" if (meeting.language or "en") in ("hi", "hinglish") else ("multi" if meeting.language == "auto" else (meeting.language or "en"))
+            raw_lang = (meeting.language or "auto").lower()
+            dg_lang = "multi" if raw_lang in ("auto", "hinglish", "multi") else raw_lang
+            dg_model = "nova-3" if dg_lang == "multi" else "nova-2"
             dg_url = (
-                f"wss://api.deepgram.com/v1/listen?model=nova-2&diarize=true"
+                f"wss://api.deepgram.com/v1/listen?model={dg_model}&diarize=true"
                 f"&punctuate=true&smart_format=true&interim_results=true&language={dg_lang}"
             )
             try:

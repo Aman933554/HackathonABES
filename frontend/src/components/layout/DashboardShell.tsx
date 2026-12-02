@@ -97,7 +97,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           description: "Instant live recording session",
           recording_source: "microphone",
           template_type: "Team Meeting",
-          language: "en",
+          language: "auto",
           summary_language: "en",
           consent_acknowledged: true,
         }),

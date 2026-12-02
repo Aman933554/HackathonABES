@@ -100,6 +100,7 @@ export default function LiveMeetingStudioPage() {
   const [isPaused, setIsPaused] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [consentGranted, setConsentGranted] = useState(false);
+  const [spokenLang, setSpokenLang] = useState("auto");
   const [summaryLang, setSummaryLang] = useState("en");
   const [meetRoomOpen, setMeetRoomOpen] = useState(false);
   const [showJoinBanner, setShowJoinBanner] = useState(false);
@@ -270,6 +271,7 @@ export default function LiveMeetingStudioPage() {
       setHighlights(detail.highlights);
       setCaptureMode(detail.meeting.recording_source);
       setConsentGranted(detail.meeting.consent_acknowledged);
+      setSpokenLang(detail.meeting.language || "auto");
       setSummaryLang(detail.meeting.summary_language || "en");
 
       if (detail.meeting.latency_stats_json?.avg_ms) {
@@ -653,9 +655,12 @@ export default function LiveMeetingStudioPage() {
     try {
       const sourceToUse = demoScenario ? "demo" : (overrideSource ?? captureMode);
       const backendSource = sourceToUse === "mic_and_tab" ? "browser_tab" : sourceToUse;
-      await apiRequest(`/api/meetings/${id}/recording/start?recording_source=${backendSource}&consent_acknowledged=true`, {
-        method: "POST",
-      });
+      await apiRequest(
+        `/api/meetings/${id}/recording/start?recording_source=${backendSource}&language=${encodeURIComponent(spokenLang)}&consent_acknowledged=true`,
+        {
+          method: "POST",
+        }
+      );
 
       recordedChunksRef.current = [];
       pendingAudioBufferRef.current = [];
@@ -1823,6 +1828,33 @@ export default function LiveMeetingStudioPage() {
               />
               <span>Explicit recording consent acknowledged</span>
             </label>
+
+            <div className="space-y-1">
+              <label className="text-[11px] text-slate-400">Spoken Language (Capture)</label>
+              <select
+                value={spokenLang}
+                disabled={isRecording}
+                onChange={(e) => setSpokenLang(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1221] border border-white/10 text-xs text-slate-200 disabled:opacity-60"
+              >
+                <option value="auto">Auto-Detect (Any Language: EN / HI / More)</option>
+                <option value="en">English (EN)</option>
+                <option value="hi">Hindi (HI)</option>
+                <option value="hinglish">Hinglish (HI + EN)</option>
+                <option value="es">Spanish (ES)</option>
+                <option value="fr">French (FR)</option>
+                <option value="de">German (DE)</option>
+                <option value="pt">Portuguese (PT)</option>
+                <option value="ja">Japanese (JA)</option>
+                <option value="ko">Korean (KO)</option>
+                <option value="zh">Chinese (ZH)</option>
+                <option value="ar">Arabic (AR)</option>
+                <option value="bn">Bengali (BN)</option>
+                <option value="ta">Tamil (TA)</option>
+                <option value="te">Telugu (TE)</option>
+                <option value="mr">Marathi (MR)</option>
+              </select>
+            </div>
 
             {!isRecording ? (
               <Button
