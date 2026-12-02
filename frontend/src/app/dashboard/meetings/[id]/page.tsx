@@ -727,7 +727,7 @@ export default function LiveMeetingStudioPage() {
             }
           }
         };
-        mr.start(1500);
+        mr.start(250);
         mediaRecorderRef.current = mr;
         if (sttIsDemo) {
           startWebSpeechAssist(ws);
@@ -785,7 +785,7 @@ export default function LiveMeetingStudioPage() {
             }
           }
         };
-        mr.start(1000);
+        mr.start(250);
         mediaRecorderRef.current = mr;
       } else if (sourceToUse === "mic_and_tab") {
         let micStream: MediaStream;
@@ -859,7 +859,7 @@ export default function LiveMeetingStudioPage() {
             }
           }
         };
-        mr.start(1000);
+        mr.start(250);
         mediaRecorderRef.current = mr;
         if (sttIsDemo) {
           startWebSpeechAssist(ws);

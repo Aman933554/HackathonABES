@@ -1299,8 +1299,11 @@ async def meeting_transcription_ws(
             if not dg_ws:
                 return
             dg_db = SessionLocal()
+            speaker_name_cache: Dict[str, str] = {}
             try:
                 dg_meeting = dg_db.query(Meeting).filter(Meeting.id == meeting_id).first()
+                for p_row in dg_db.query(MeetingParticipant).filter(MeetingParticipant.meeting_id == meeting_id).all():
+                    speaker_name_cache[p_row.speaker_label] = p_row.display_name
                 async for raw_msg in dg_ws:
                     try:
                         payload_dg = json.loads(raw_msg)
@@ -1350,35 +1353,54 @@ async def meeting_transcription_ws(
                         sp_lbl = turn["speaker_label"]
                         t_text = turn["text"]
                         ts_val = float(turn.get("start", elapsed))
+                        if not is_final_dg:
+                            # Fast path: stream interim words immediately with zero DB round-trips
+                            await websocket.send_json({
+                                "type": "transcript",
+                                "telemetry": telemetry,
+                                "segment": {
+                                    "id": f"interim-{sp_lbl}",
+                                    "meeting_id": meeting_id,
+                                    "speaker_label": sp_lbl,
+                                    "speaker_name": speaker_name_cache.get(sp_lbl, sp_lbl),
+                                    "text": t_text,
+                                    "start_time_seconds": ts_val,
+                                    "end_time_seconds": ts_val + 2.0,
+                                    "is_final": False,
+                                    "confidence": float(alt.get("confidence", 0.94)),
+                                    "provider": "deepgram",
+                                    "is_demo": False,
+                                },
+                            })
+                            continue
+
                         participant = _ensure_participant(dg_db, meeting_id, sp_lbl)
-                        if is_final_dg:
-                            if _is_duplicate_segment(dg_db, meeting_id, sp_lbl, t_text):
-                                continue
-                            elapsed = max(elapsed + 1.0, ts_val + 1.0)
-                            seg = TranscriptSegment(
-                                meeting_id=meeting_id,
-                                speaker_label=sp_lbl,
-                                speaker_name=participant.display_name,
-                                text=t_text,
-                                language=dg_meeting.language if dg_meeting else "en",
-                                start_time_seconds=ts_val,
-                                end_time_seconds=ts_val + 2.0,
-                                is_final=True,
-                                confidence=float(alt.get("confidence", 0.94)),
-                                provider="deepgram",
-                            )
-                            dg_db.add(seg)
-                            await index_segment_embedding(dg_db, seg)
-                            participant.speaking_seconds += 2
-                            participant.utterance_count = (participant.utterance_count or 0) + 1
-                            participant.last_active_at = datetime.now(timezone.utc)
-                            if dg_meeting:
-                                record_speaker_activity(dg_db, dg_meeting, sp_lbl, participant.display_name, duration_seconds=2, confidence=seg.confidence)
-                            dg_db.commit()
-                            dg_db.refresh(seg)
-                            seg_id = seg.id
-                        else:
-                            seg_id = f"interim-{sp_lbl}"
+                        speaker_name_cache[sp_lbl] = participant.display_name
+                        if _is_duplicate_segment(dg_db, meeting_id, sp_lbl, t_text):
+                            continue
+                        elapsed = max(elapsed + 1.0, ts_val + 1.0)
+                        seg = TranscriptSegment(
+                            meeting_id=meeting_id,
+                            speaker_label=sp_lbl,
+                            speaker_name=participant.display_name,
+                            text=t_text,
+                            language=dg_meeting.language if dg_meeting else "en",
+                            start_time_seconds=ts_val,
+                            end_time_seconds=ts_val + 2.0,
+                            is_final=True,
+                            confidence=float(alt.get("confidence", 0.94)),
+                            provider="deepgram",
+                        )
+                        dg_db.add(seg)
+                        await index_segment_embedding(dg_db, seg)
+                        participant.speaking_seconds += 2
+                        participant.utterance_count = (participant.utterance_count or 0) + 1
+                        participant.last_active_at = datetime.now(timezone.utc)
+                        if dg_meeting:
+                            record_speaker_activity(dg_db, dg_meeting, sp_lbl, participant.display_name, duration_seconds=2, confidence=seg.confidence)
+                        dg_db.commit()
+                        dg_db.refresh(seg)
+                        seg_id = seg.id
 
                         await websocket.send_json({
                             "type": "transcript",
@@ -1391,7 +1413,7 @@ async def meeting_transcription_ws(
                                 "text": t_text,
                                 "start_time_seconds": ts_val,
                                 "end_time_seconds": ts_val + 2.0,
-                                "is_final": is_final_dg,
+                                "is_final": True,
                                 "confidence": float(alt.get("confidence", 0.94)),
                                 "provider": "deepgram",
                                 "is_demo": False,
@@ -1417,7 +1439,7 @@ async def meeting_transcription_ws(
             dg_model = "nova-3" if dg_lang in ("multi", "hi") else "nova-2"
             dg_url = (
                 f"wss://api.deepgram.com/v1/listen?model={dg_model}&diarize=true"
-                f"&punctuate=true&smart_format=true&interim_results=true&language={dg_lang}"
+                f"&punctuate=true&smart_format=true&interim_results=true&endpointing=150&language={dg_lang}"
             )
             try:
                 if dg_task is not None and not dg_task.done():
