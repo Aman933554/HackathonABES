@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import {
   Activity,
@@ -10,14 +11,17 @@ import {
   CheckCircle2,
   Copy,
   Edit2,
+  ExternalLink,
   Eye,
   FileText,
   GitBranch,
+  Globe,
   HelpCircle,
   Mic,
   Monitor,
   Pause,
   Play,
+  Plug,
   Printer,
   Radio,
   RefreshCw,
@@ -105,6 +109,8 @@ export default function LiveMeetingStudioPage() {
   const [meetRoomOpen, setMeetRoomOpen] = useState(false);
   const [showJoinBanner, setShowJoinBanner] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [bottomTab, setBottomTab] = useState<"notes" | "decisions" | "actions" | "highlights" | "followup">("notes");
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [remotePeers, setRemotePeers] = useState<LiveRemotePeer[]>([]);
   const [inviteCopied, setInviteCopied] = useState(false);
@@ -1468,180 +1474,58 @@ export default function LiveMeetingStudioPage() {
 
   return (
     <div className="space-y-4">
-      {/* Top Studio Header */}
-      <div className="glass-card p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-bold text-white truncate">{meeting.title}</h1>
-            <Badge tone={isRecording ? "rose" : meeting.status === "completed" ? "emerald" : "blue"}>
-              {isRecording ? (isPaused ? "Paused" : `Live • ${formatTimestamp(elapsedSeconds)}`) : meeting.status}
-            </Badge>
-            <span className="text-[11px] text-slate-400 flex items-center gap-1.5">
-              <span className={`w-1.5 h-1.5 rounded-full ${wsStatus === "connected" ? "bg-emerald-400" : wsStatus === "reconnecting" ? "bg-amber-400 animate-pulse" : "bg-slate-500"}`} />
-              {isRecording ? (wsStatus === "connected" ? `Connected (${latencyStats.lastMs}ms)` : "Reconnecting...") : `Ready (${sttProvider})`}
-            </span>
+      {/* Vinxa Web Hero Banner */}
+      <div className="relative overflow-hidden rounded-2xl border border-indigo-500/25 bg-gradient-to-r from-[#131836] via-[#171B42] to-[#23194D] p-5 shadow-xl no-print">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-violet-600 flex items-center justify-center shadow-lg shadow-blue-600/30 shrink-0">
+              <Activity className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">Vinxa Web</h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-300 text-[11px] font-medium flex items-center gap-1">
+                  <Sparkles className="w-3 h-3" /> AI Meeting Assistant
+                </span>
+                <span className="text-[11px] text-slate-300 flex items-center gap-1.5">
+                  <span className={`w-1.5 h-1.5 rounded-full ${wsStatus === "connected" ? "bg-emerald-400" : wsStatus === "reconnecting" ? "bg-amber-400 animate-pulse" : "bg-slate-400"}`} />
+                  {meeting.title} • {sttProvider}
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-300 mt-1">
+                Record. Transcribe. Get Smart Notes.
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {!isRecording ? (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="hidden xl:block text-xs italic text-indigo-200/80 mr-2">
+              Open a tab. Start talking.
+            </span>
             <Button
               size="sm"
+              variant={meetRoomOpen ? "secondary" : "outline"}
+              onClick={() => setMeetRoomOpen((v) => !v)}
+            >
+              <Monitor className="w-3.5 h-3.5" /> {meetRoomOpen ? "Hide Room" : "Meet Room"}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
               onClick={() => {
-                if (!consentGranted) setConsentGranted(true);
-                handleStartRecording(undefined, true);
+                setShowJoinBanner((v) => !v);
+                handleCopyInviteLink();
               }}
             >
-              <Play className="w-3.5 h-3.5" /> Start
+              <Users className="w-3.5 h-3.5" />
+              {inviteCopied ? "Copied!" : "Invite"}
+              {joinRequests.filter((r) => r.status === "pending").length > 0 && (
+                <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold">
+                  {joinRequests.filter((r) => r.status === "pending").length}
+                </span>
+              )}
             </Button>
-          ) : (
-            <div className="flex items-center gap-1.5">
-              <Button size="sm" variant="secondary" onClick={handlePauseResume}>
-                {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-                {isPaused ? "Resume" : "Pause"}
-              </Button>
-              <Button size="sm" variant="danger" onClick={handleStopRecording}>
-                <Square className="w-3.5 h-3.5" /> Stop ({formatTimestamp(elapsedSeconds)})
-              </Button>
-            </div>
-          )}
-          <Button
-            size="sm"
-            variant={meetRoomOpen ? "secondary" : "outline"}
-            onClick={() => setMeetRoomOpen((v) => !v)}
-          >
-            <Monitor className="w-3.5 h-3.5" /> {meetRoomOpen ? "Hide Room" : "Meet Room"}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              setShowJoinBanner((v) => !v);
-              handleCopyInviteLink();
-            }}
-          >
-            <Users className="w-3.5 h-3.5" />
-            {inviteCopied ? "Copied!" : "Invite"}
-            {joinRequests.filter((r) => r.status === "pending").length > 0 && (
-              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold">
-                {joinRequests.filter((r) => r.status === "pending").length}
-              </span>
-            )}
-          </Button>
-          <select
-            value={summaryLang}
-            onChange={(e) => setSummaryLang(e.target.value)}
-            className="px-2 py-1.5 rounded-lg bg-[#0D1221] border border-white/10 text-xs text-slate-200"
-            title="Summary Language"
-          >
-            <option value="en">English (EN)</option>
-            <option value="hi">Hindi (HI)</option>
-            <option value="hinglish">Hinglish</option>
-            <option value="es">Spanish (ES)</option>
-            <option value="fr">French (FR)</option>
-            <option value="de">German (DE)</option>
-            <option value="pt">Portuguese (PT)</option>
-            <option value="ja">Japanese (JA)</option>
-            <option value="ko">Korean (KO)</option>
-            <option value="zh">Chinese (ZH)</option>
-            <option value="ar">Arabic (AR)</option>
-            <option value="bn">Bengali (BN)</option>
-            <option value="ta">Tamil (TA)</option>
-            <option value="te">Telugu (TE)</option>
-            <option value="mr">Marathi (MR)</option>
-            <option value="ur">Urdu (UR)</option>
-          </select>
-          <Button size="sm" variant="secondary" onClick={handleGenerateSummary} loading={summarizing}>
-            <RefreshCw className="w-3.5 h-3.5" /> {summary ? "Regenerate" : "Summarize"}
-          </Button>
-          <Button size="sm" variant="outline" onClick={handleCreateShare} loading={sharing}>
-            <Share2 className="w-3.5 h-3.5" /> Share
-          </Button>
-          <div className="relative">
-            <Button size="sm" variant="outline" onClick={() => setExportMenuOpen((v) => !v)}>
-              <Printer className="w-3.5 h-3.5" /> Export ▾
-            </Button>
-            {exportMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-44 rounded-xl bg-[#0D1221] border border-white/15 shadow-2xl p-1.5 z-40 space-y-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    handleCopyNotes();
-                  }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
-                >
-                  <Copy className="w-3.5 h-3.5 text-blue-400" /> Copy Full Notes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    handleDownloadTxt();
-                  }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
-                >
-                  <FileText className="w-3.5 h-3.5 text-emerald-400" /> Transcript (.TXT)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    handleDownloadActionsCsv();
-                  }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" /> Action Items (.CSV)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExportMenuOpen(false);
-                    window.print();
-                  }}
-                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
-                >
-                  <Printer className="w-3.5 h-3.5 text-violet-400" /> Print / Save PDF
-                </button>
-              </div>
-            )}
           </div>
-        </div>
-      </div>
-
-      {/* Quick Meeting at a Glance Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 no-print">
-        <div className="rounded-2xl bg-gradient-to-br from-blue-500/10 via-white/[0.03] to-transparent border border-blue-500/20 px-4 py-3 flex items-center justify-between">
-          <div>
-            <div className="text-[10px] uppercase tracking-wider text-slate-400">Duration</div>
-            <div className="text-base font-bold font-mono text-blue-300 mt-0.5">
-              {formatTimestamp(isRecording ? elapsedSeconds : meeting.duration_seconds || elapsedSeconds)}
-            </div>
-          </div>
-          <span className="w-8 h-8 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-300 text-xs font-bold">
-            ⏱
-          </span>
-        </div>
-        <div className="rounded-2xl bg-gradient-to-br from-violet-500/10 via-white/[0.03] to-transparent border border-violet-500/20 px-4 py-3 flex items-center justify-between">
-          <div>
-            <div className="text-[10px] uppercase tracking-wider text-slate-400">Speakers</div>
-            <div className="text-base font-bold text-violet-300 mt-0.5">{uniqueSpeakers.length || participants.length || 0}</div>
-          </div>
-          <Users className="w-4 h-4 text-violet-300" />
-        </div>
-        <div className="rounded-2xl bg-gradient-to-br from-emerald-500/10 via-white/[0.03] to-transparent border border-emerald-500/20 px-4 py-3 flex items-center justify-between">
-          <div>
-            <div className="text-[10px] uppercase tracking-wider text-slate-400">Decisions</div>
-            <div className="text-base font-bold text-emerald-300 mt-0.5">{decisions.length}</div>
-          </div>
-          <GitBranch className="w-4 h-4 text-emerald-300" />
-        </div>
-        <div className="rounded-2xl bg-gradient-to-br from-amber-500/10 via-white/[0.03] to-transparent border border-amber-500/20 px-4 py-3 flex items-center justify-between">
-          <div>
-            <div className="text-[10px] uppercase tracking-wider text-slate-400">Action Items</div>
-            <div className="text-base font-bold text-amber-300 mt-0.5">{commitments.length}</div>
-          </div>
-          <CheckCircle2 className="w-4 h-4 text-amber-300" />
         </div>
       </div>
 
@@ -1831,285 +1715,261 @@ export default function LiveMeetingStudioPage() {
         </form>
       )}
 
-      {/* Unified Horizontal Recording & Speaker Dock */}
-      <Card className="p-4 space-y-3 no-print">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          {/* Source Selector + Spoken Language */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl bg-white/[0.03] border border-white/10 p-1 gap-1">
-              {[
-                { id: "microphone", label: "Mic", icon: Mic },
-                { id: "browser_tab", label: "Tab", icon: Monitor },
-                { id: "mic_and_tab", label: "Mic+Tab", icon: Radio },
-                { id: "demo", label: "Demo", icon: Sparkles },
-              ].map((m) => {
-                const Icon = m.icon;
-                return (
-                  <button
-                    key={m.id}
-                    onClick={async () => {
-                      const nextMode = m.id as typeof captureMode;
-                      setCaptureMode(nextMode);
-                      if (isRecording && nextMode !== captureMode) {
-                        stopAllStreams();
-                        setIsRecording(false);
-                        setProcessingStatus("Processing");
-                        await handleStartRecording(undefined, true, nextMode);
-                      }
+      {/* Vinxa Web 2-Column Main Workspace (8 cols Left | 4 cols Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT COLUMN (8 cols): Live Meeting + Transcript + Bottom Tabbed Notes */}
+        <div className="lg:col-span-8 space-y-4">
+          {/* Card 1: Live Meeting & Transcript */}
+          <Card className="p-4 sm:p-5 space-y-4">
+            {/* Live Meeting Top Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className={`w-2.5 h-2.5 rounded-full ${isRecording ? "bg-emerald-400 animate-pulse" : "bg-emerald-500/70"}`} />
+                <h2 className="text-base font-bold text-white">Live Meeting</h2>
+                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium flex items-center gap-1.5 border ${
+                  isRecording
+                    ? isPaused
+                      ? "bg-amber-500/15 border-amber-500/30 text-amber-300"
+                      : "bg-rose-500/15 border-rose-500/30 text-rose-300"
+                    : "bg-white/[0.05] border-white/10 text-slate-300"
+                }`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${isRecording ? (isPaused ? "bg-amber-400" : "bg-rose-400 animate-pulse") : "bg-slate-400"}`} />
+                  {isRecording ? (isPaused ? "Paused" : "Recording...") : meeting.status}
+                </span>
+                <span className="font-mono text-xs text-slate-300">
+                  {formatTimestamp(isRecording ? elapsedSeconds : meeting.duration_seconds || elapsedSeconds)}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 no-print">
+                {!isRecording ? (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      if (!consentGranted) setConsentGranted(true);
+                      handleStartRecording(undefined, true);
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
-                      captureMode === m.id
-                        ? "bg-blue-600/25 border border-blue-500/60 text-white"
-                        : "text-slate-400 hover:text-white"
-                    }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
-                    {m.label}
-                  </button>
-                );
-              })}
+                    <Play className="w-3.5 h-3.5" />
+                    {captureMode === "demo" ? "Start Demo" : "Start Recording"}
+                  </Button>
+                ) : (
+                  <>
+                    <Button size="sm" variant="secondary" onClick={handlePauseResume}>
+                      {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                      {isPaused ? "Resume" : "Pause"}
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={handleStopRecording}>
+                      <Square className="w-3.5 h-3.5" /> End Meeting
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
 
-            <select
-              value={spokenLang}
-              onChange={async (e) => {
-                const nextLang = e.target.value;
-                setSpokenLang(nextLang);
-                if (isRecording) {
-                  stopAllStreams();
-                  setIsRecording(false);
-                  setProcessingStatus("Processing");
-                  await handleStartRecording(undefined, true, captureMode, nextLang);
-                }
-              }}
-              title="Spoken Language (Capture)"
-              className="px-2.5 py-2 rounded-xl bg-[#0D1221] border border-white/10 text-xs text-slate-200"
-            >
-              <option value="auto">Auto (EN / HI / Any)</option>
-              <option value="en">English (EN)</option>
-              <option value="hi">Hindi (HI)</option>
-              <option value="hinglish">Hinglish (HI + EN)</option>
-              <option value="es">Spanish (ES)</option>
-              <option value="fr">French (FR)</option>
-              <option value="de">German (DE)</option>
-              <option value="pt">Portuguese (PT)</option>
-              <option value="ja">Japanese (JA)</option>
-              <option value="ko">Korean (KO)</option>
-              <option value="zh">Chinese (ZH)</option>
-              <option value="ar">Arabic (AR)</option>
-              <option value="bn">Bengali (BN)</option>
-              <option value="ta">Tamil (TA)</option>
-              <option value="te">Telugu (TE)</option>
-              <option value="mr">Marathi (MR)</option>
-            </select>
+            {/* Waveform + Microphone + Tab Audio + Speakers Strip */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center p-3 rounded-xl bg-black/30 border border-white/[0.06] no-print">
+              <div className="md:col-span-4 flex items-center gap-2">
+                <canvas ref={canvasRef} width={220} height={40} className="w-full h-10 rounded" />
+              </div>
 
-            {captureMode === "microphone" && (
               <button
                 type="button"
                 onClick={async () => {
-                  setCaptureMode("browser_tab");
+                  const nextMode = captureMode === "microphone" ? "mic_and_tab" : "microphone";
+                  setCaptureMode(nextMode);
                   if (isRecording) {
                     stopAllStreams();
                     setIsRecording(false);
                     setProcessingStatus("Processing");
+                    await handleStartRecording(undefined, true, nextMode);
                   }
-                  await handleStartRecording(undefined, true, "browser_tab");
                 }}
-                className="px-3 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-xs text-blue-200 font-semibold transition-colors"
+                className={`md:col-span-3 p-2 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                  captureMode === "microphone" || captureMode === "mic_and_tab"
+                    ? "bg-emerald-500/10 border-emerald-500/35 text-white"
+                    : "bg-white/[0.03] border-white/10 text-slate-400 hover:border-white/25"
+                }`}
               >
-                Switch to YouTube / Tab
+                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                  captureMode === "microphone" || captureMode === "mic_and_tab" ? "bg-emerald-500/20 text-emerald-300" : "bg-white/5 text-slate-400"
+                }`}>
+                  <Mic className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold truncate">Microphone</div>
+                  <div className={`text-[10px] ${captureMode === "microphone" || captureMode === "mic_and_tab" ? "text-emerald-300" : "text-slate-500"}`}>
+                    {captureMode === "microphone" || captureMode === "mic_and_tab" ? "Active" : "Click to use"}
+                  </div>
+                </div>
               </button>
-            )}
-          </div>
 
-          {/* Live Waveform + Timer + Primary Recording CTA */}
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-black/30 border border-white/[0.06]">
-              <canvas ref={canvasRef} width={160} height={32} className="w-36 h-8 rounded" />
-              <div className="text-right">
-                <div className="font-mono text-sm font-bold text-blue-400 leading-none">
-                  {formatTimestamp(elapsedSeconds)}
-                </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">{audioQuality}</div>
-              </div>
-            </div>
-
-            {!isRecording ? (
-              <Button
-                onClick={() => {
-                  if (!consentGranted) setConsentGranted(true);
-                  handleStartRecording(undefined, true);
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextMode = captureMode === "browser_tab" ? "mic_and_tab" : "browser_tab";
+                  setCaptureMode(nextMode);
+                  if (isRecording) {
+                    stopAllStreams();
+                    setIsRecording(false);
+                    setProcessingStatus("Processing");
+                    await handleStartRecording(undefined, true, nextMode);
+                  }
                 }}
+                className={`md:col-span-3 p-2 rounded-xl border text-left flex items-center gap-2.5 transition-all ${
+                  captureMode === "browser_tab" || captureMode === "mic_and_tab"
+                    ? "bg-blue-500/10 border-blue-500/35 text-white"
+                    : "bg-white/[0.03] border-white/10 text-slate-400 hover:border-white/25"
+                }`}
               >
-                <Play className="w-4 h-4" />
-                {captureMode === "demo" ? "Start Demo" : "Start Recording"}
-              </Button>
-            ) : (
+                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                  captureMode === "browser_tab" || captureMode === "mic_and_tab" ? "bg-blue-500/20 text-blue-300" : "bg-white/5 text-slate-400"
+                }`}>
+                  <Monitor className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold truncate">Tab Audio</div>
+                  <div className={`text-[10px] ${captureMode === "browser_tab" || captureMode === "mic_and_tab" ? "text-blue-300" : "text-slate-500"}`}>
+                    {captureMode === "browser_tab" || captureMode === "mic_and_tab" ? "Active" : "YouTube / Meet"}
+                  </div>
+                </div>
+              </button>
+
+              <div className="md:col-span-2 p-2 rounded-xl bg-white/[0.03] border border-white/10 flex items-center gap-2">
+                <Users className="w-4 h-4 text-violet-300 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold text-white truncate">
+                    {uniqueSpeakers.length || speakerProfiles.length || 0} Speakers
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCaptureMode("demo");
+                      if (!consentGranted) setConsentGranted(true);
+                      handleStartRecording("meeting1", true, "demo");
+                    }}
+                    className="text-[10px] text-violet-300 hover:underline truncate"
+                  >
+                    Run Demo
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Live Transcript Header + Spoken Language */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex items-center gap-2">
-                <Button variant="secondary" size="sm" onClick={handlePauseResume}>
-                  {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                  {isPaused ? "Resume" : "Pause"}
-                </Button>
-                <Button variant="danger" size="sm" onClick={handleStopRecording}>
-                  <Square className="w-4 h-4" /> Stop
-                </Button>
+                <span className="w-2 h-2 rounded-full bg-violet-400" />
+                <h3 className="text-sm font-semibold text-white">Live Transcript</h3>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 no-print">
+                <select
+                  value={spokenLang}
+                  onChange={async (e) => {
+                    const nextLang = e.target.value;
+                    setSpokenLang(nextLang);
+                    if (isRecording) {
+                      stopAllStreams();
+                      setIsRecording(false);
+                      setProcessingStatus("Processing");
+                      await handleStartRecording(undefined, true, captureMode, nextLang);
+                    }
+                  }}
+                  title="Spoken Language (Capture)"
+                  className="px-2.5 py-1 rounded-lg bg-[#0D1221] border border-white/10 text-xs text-slate-200"
+                >
+                  <option value="auto">Auto (EN / HI / Any)</option>
+                  <option value="en">English (EN)</option>
+                  <option value="hi">Hindi (HI)</option>
+                  <option value="hinglish">Hinglish (HI + EN)</option>
+                  <option value="es">Spanish (ES)</option>
+                  <option value="fr">French (FR)</option>
+                  <option value="de">German (DE)</option>
+                  <option value="pt">Portuguese (PT)</option>
+                  <option value="ja">Japanese (JA)</option>
+                  <option value="ko">Korean (KO)</option>
+                  <option value="zh">Chinese (ZH)</option>
+                  <option value="ar">Arabic (AR)</option>
+                  <option value="bn">Bengali (BN)</option>
+                  <option value="ta">Tamil (TA)</option>
+                  <option value="te">Telugu (TE)</option>
+                  <option value="mr">Marathi (MR)</option>
+                </select>
+                <select
+                  value={highlightCat}
+                  onChange={(e) => setHighlightCat(e.target.value as typeof highlightCat)}
+                  className="px-2 py-1 rounded-lg bg-[#0D1221] border border-white/10 text-[11px] text-slate-300"
+                >
+                  <option value="Important Decision">Important Decision</option>
+                  <option value="Action Item">Action Item</option>
+                  <option value="Question">Question</option>
+                  <option value="Risk">Risk</option>
+                  <option value="General Highlight">General Highlight</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Inline Speakers Rename Pills */}
+            {(speakerProfiles.length > 0 || participants.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 no-print">
+                {(speakerProfiles.length > 0
+                  ? speakerProfiles
+                  : participants.map((p) => ({
+                      id: p.id,
+                      speaker_label: p.speaker_label,
+                      display_name: p.display_name,
+                      color: "#3B82F6",
+                      speaking_seconds: p.speaking_seconds,
+                      utterance_count: 1,
+                      confidence: 0.9,
+                      is_confirmed: p.is_verified,
+                      identification_status: p.is_verified ? "confirmed" : "temporary_unconfirmed",
+                      last_active_at: null,
+                    }))
+                ).map((sp) => (
+                  <div key={sp.speaker_label} className="px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/10 text-[11px] flex items-center gap-1.5">
+                    {editingSpeaker === sp.speaker_label ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          value={speakerNewName}
+                          onChange={(e) => setSpeakerNewName(e.target.value)}
+                          className="w-20 px-1 py-0.5 rounded bg-white/10 text-white text-[11px]"
+                        />
+                        <button type="button" onClick={() => handleRenameSpeaker(sp.speaker_label)} className="text-emerald-300 font-semibold">
+                          Save
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: sp.color || "#3B82F6" }} />
+                        <span className="text-slate-200">{sp.display_name}</span>
+                        <span className="text-slate-500">{sp.speaking_seconds}s</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSpeaker(sp.speaker_label);
+                            setSpeakerNewName(sp.display_name);
+                          }}
+                          className="text-slate-400 hover:text-blue-400"
+                          title="Rename speaker"
+                        >
+                          <Edit2 className="w-2.5 h-2.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={handleIdentifyVoiceSample}
+                  className="ml-auto text-[11px] text-blue-400 hover:underline"
+                >
+                  Detect Voice
+                </button>
               </div>
             )}
-          </div>
-        </div>
 
-        {/* Contextual Hint / 1-Mic Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          {(captureMode === "browser_tab" || captureMode === "mic_and_tab") ? (
-            <span className="text-blue-300">
-              Tip: Pick the YouTube/Meet <strong>Tab</strong> + check <strong>&ldquo;Share tab audio&rdquo;</strong> (or <strong>Entire Screen</strong> + <strong>&ldquo;Share system audio&rdquo;</strong>).
-            </span>
-          ) : captureMode === "microphone" ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-slate-400">1-Mic Switcher:</span>
-              {["Speaker 1", "Speaker 2", "Speaker 3"].map((sp) => (
-                <button
-                  key={sp}
-                  type="button"
-                  onClick={() => setManualSpeaker(sp)}
-                  className={`px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-all ${
-                    manualSpeaker === sp
-                      ? "bg-violet-600/25 border-violet-500 text-white"
-                      : "bg-white/[0.03] border-white/10 text-slate-400 hover:text-white"
-                  }`}
-                >
-                  {sp}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <span className="text-slate-400">Guided Demo Mode ready — click Start Demo to simulate a live multi-speaker meeting.</span>
-          )}
-
-          <label className="flex items-center gap-1.5 text-slate-400 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={consentGranted}
-              onChange={(e) => setConsentGranted(e.target.checked)}
-              className="accent-blue-500"
-            />
-            <span>Consent acknowledged</span>
-          </label>
-        </div>
-
-        {/* Compact Inline Speakers Bar */}
-        {(speakerProfiles.length > 0 || participants.length > 0) && (
-          <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1 mr-1">
-              <Users className="w-3.5 h-3.5 text-violet-400" /> Speakers:
-            </span>
-            {(speakerProfiles.length > 0
-              ? speakerProfiles
-              : participants.map((p) => ({
-                  id: p.id,
-                  speaker_label: p.speaker_label,
-                  display_name: p.display_name,
-                  color: "#3B82F6",
-                  speaking_seconds: p.speaking_seconds,
-                  utterance_count: 1,
-                  confidence: 0.9,
-                  is_confirmed: p.is_verified,
-                  identification_status: p.is_verified ? "confirmed" : "temporary_unconfirmed",
-                  last_active_at: null,
-                }))
-            ).map((sp) => {
-              const activeNowLabel =
-                (interimSegment?.speaker_label ||
-                  (segments.length > 0 ? segments[segments.length - 1].speaker_label : "")) === sp.speaker_label;
-              return (
-                <div
-                  key={sp.speaker_label}
-                  className={`px-2.5 py-1 rounded-full border text-xs flex items-center gap-2 transition-all ${
-                    isRecording && activeNowLabel
-                      ? "bg-emerald-500/15 border-emerald-400/50 text-white"
-                      : "bg-white/[0.03] border-white/10 text-slate-200"
-                  }`}
-                >
-                  {editingSpeaker === sp.speaker_label ? (
-                    <div className="flex items-center gap-1">
-                      <input
-                        value={speakerNewName}
-                        onChange={(e) => setSpeakerNewName(e.target.value)}
-                        className="w-24 px-1.5 py-0.5 rounded bg-white/10 text-white text-xs"
-                        placeholder="Name"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleRenameSpeaker(sp.speaker_label)}
-                        className="text-[11px] text-emerald-300 font-semibold"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: sp.color || "#3B82F6" }}
-                      />
-                      <span className="font-medium">{sp.display_name}</span>
-                      <span className="text-[10px] text-slate-400">{sp.speaking_seconds}s</span>
-                      {isRecording && activeNowLabel && (
-                        <span className="text-[9px] text-emerald-300 font-semibold animate-pulse">●</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingSpeaker(sp.speaker_label);
-                          setSpeakerNewName(sp.display_name);
-                        }}
-                        className="text-slate-400 hover:text-blue-400"
-                        title="Rename speaker"
-                      >
-                        <Edit2 className="w-3 h-3" />
-                      </button>
-                    </>
-                  )}
-                </div>
-              );
-            })}
-            <button
-              type="button"
-              onClick={handleIdentifyVoiceSample}
-              className="ml-auto text-[11px] text-blue-400 hover:underline font-medium"
-            >
-              Detect Voice
-            </button>
-          </div>
-        )}
-      </Card>
-
-      {/* 2-Column Focus Workspace: Transcript (7 cols) + AI Intelligence (5 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        {/* LEFT MAIN STAGE: Synchronized Transcript + Speaker Filter + Highlights */}
-        <Card className="lg:col-span-7 space-y-4 min-h-[480px] flex flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-white">Transcript &amp; Audio Sync</h2>
-              <Badge tone={uniqueSpeakers.length > 1 ? "emerald" : "blue"}>
-                {uniqueSpeakers.length || speakerProfiles.length || 0}{" "}
-                {(uniqueSpeakers.length || speakerProfiles.length) === 1 ? "Speaker" : "Speakers"} Detected
-              </Badge>
-            </div>
-            <select
-              value={highlightCat}
-              onChange={(e) => setHighlightCat(e.target.value as typeof highlightCat)}
-              className="px-2 py-1 rounded-lg bg-[#0D1221] border border-white/10 text-[11px] text-slate-300"
-            >
-              <option value="Important Decision">Important Decision</option>
-              <option value="Action Item">Action Item</option>
-              <option value="Question">Question</option>
-              <option value="Risk">Risk</option>
-              <option value="General Highlight">General Highlight</option>
-            </select>
-          </div>
-
-          {/* Speaker Filter Pills */}
+            {/* Speaker Filter Pills */}
           {uniqueSpeakers.length > 0 && (
             <div className="flex flex-wrap gap-1.5 no-print">
               <button
@@ -2227,44 +2087,247 @@ export default function LiveMeetingStudioPage() {
             </Button>
           </form>
 
-          <div className="pt-3 border-t border-white/[0.08] space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-                <Bookmark className="w-3.5 h-3.5" /> Smart Highlights ({highlights.length})
-              </h3>
-              <button
-                type="button"
-                onClick={handleSuggestHighlights}
-                disabled={suggestingHighlights}
-                className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 disabled:opacity-50"
-              >
-                <Sparkles className="w-3 h-3" />
-                {suggestingHighlights ? "Suggesting..." : "Suggest AI Highlights"}
-              </button>
-            </div>
+          </Card>
 
-            {suggestedHighlights.length > 0 && (
-              <div className="space-y-1.5 max-h-36 overflow-y-auto p-2 rounded-xl bg-blue-500/5 border border-blue-500/20">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-blue-300">
-                  AI-Suggested Highlights (Click + Save)
-                </p>
-                {suggestedHighlights.map((s, idx) => (
-                  <div
-                    key={`${s.timestamp_seconds}-${idx}`}
-                    className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/10 text-xs"
-                  >
+          {/* Card 2: Bottom Tabbed Intelligence (Notes | Decisions | Action Items | Highlights | Follow-Up) */}
+          <Card className="p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: "notes", label: "Notes", icon: FileText },
+                  { id: "decisions", label: `Decisions (${decisions.length})`, icon: GitBranch },
+                  { id: "actions", label: `Action Items (${commitments.length})`, icon: CheckCircle2 },
+                  { id: "highlights", label: `Highlights (${highlights.length})`, icon: Bookmark },
+                  { id: "followup", label: "Follow-Up", icon: Send },
+                ].map((tab) => {
+                  const Icon = tab.icon;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setBottomTab(tab.id as typeof bottomTab)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-all border ${
+                        bottomTab === tab.id
+                          ? "bg-blue-600 text-white border-blue-500 shadow-sm shadow-blue-600/30"
+                          : "bg-white/[0.03] border-white/10 text-slate-300 hover:text-white hover:border-white/20"
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative">
+                <Button size="sm" variant="secondary" onClick={() => setExportMenuOpen((v) => !v)}>
+                  <FileText className="w-3.5 h-3.5" /> Download ▾
+                </Button>
+                {exportMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-44 rounded-xl bg-[#0D1221] border border-white/15 shadow-2xl p-1.5 z-40 space-y-1">
                     <button
                       type="button"
-                      onClick={() => seekAudioAndScroll(s.timestamp_seconds)}
-                      className="flex-1 text-left min-w-0"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        handleCopyNotes();
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
                     >
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-blue-300 font-semibold">{s.category}</span>
-                        <span className="font-mono text-[10px] text-slate-400">
-                          {formatTimestamp(s.timestamp_seconds)}
-                        </span>
+                      <Copy className="w-3.5 h-3.5 text-blue-400" /> Copy Full Notes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        handleDownloadTxt();
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-emerald-400" /> Transcript (.TXT)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        handleDownloadActionsCsv();
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" /> Action Items (.CSV)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        window.print();
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-violet-400" /> Print / Save PDF
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {bottomTab === "notes" && (
+              <div className="space-y-3 text-xs">
+                {!summary ? (
+                  <div className="py-6 text-center space-y-2.5">
+                    <p className="text-slate-400">
+                      Record a meeting or click <strong>Summarize</strong> to generate detailed notes, decisions, and action items.
+                    </p>
+                    <Button size="sm" onClick={handleGenerateSummary} loading={summarizing}>
+                      <Sparkles className="w-3.5 h-3.5" /> Generate Detailed Notes
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-blue-400" /> Detailed Notes
+                      </h3>
+                      {summary.is_demo_ai && <Badge tone="amber">Local Fallback Summary</Badge>}
+                    </div>
+                    <ul className="space-y-1.5 text-slate-200 list-disc pl-5">
+                      {(summary.key_discussion_points.length > 0
+                        ? summary.key_discussion_points
+                        : [summary.executive_summary]
+                      ).map((pt, i) => (
+                        <li key={i} className="leading-relaxed">{pt}</li>
+                      ))}
+                    </ul>
+                    {summary.unresolved_questions.length > 0 && (
+                      <div className="pt-2 border-t border-white/[0.06] space-y-1">
+                        <div className="text-[11px] font-semibold text-amber-300">Open Questions</div>
+                        {summary.unresolved_questions.map((q, i) => (
+                          <div key={i} className="text-amber-200/90 flex items-start gap-1.5">
+                            <HelpCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {q.question}
+                          </div>
+                        ))}
                       </div>
-                      <p className="text-slate-300 truncate">{s.transcript_segment}</p>
+                    )}
+                    {summary.recommended_next_steps.length > 0 && (
+                      <div className="pt-2 border-t border-white/[0.06] space-y-1">
+                        <div className="text-[11px] font-semibold text-emerald-300">Next Steps</div>
+                        {summary.recommended_next_steps.map((ns, i) => (
+                          <div key={i} className="text-emerald-200/90 flex items-start gap-1.5">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {ns}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {bottomTab === "decisions" && (
+              <div className="space-y-2.5 text-xs">
+                {decisions.length === 0 ? (
+                  <p className="text-slate-400 py-4 text-center">No decisions extracted yet. Click Summarize to extract decisions.</p>
+                ) : (
+                  decisions.map((d) => (
+                    <div key={d.id} className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-1">
+                      <div className="flex justify-between gap-2">
+                        <span className="font-semibold text-white">{d.title}</span>
+                        <div className="flex gap-1">
+                          {d.is_ambiguous && <Badge tone="rose">Ambiguous</Badge>}
+                          <Badge tone={d.status === "Approved" ? "emerald" : "amber"}>{d.status}</Badge>
+                        </div>
+                      </div>
+                      <p className="text-blue-300 font-medium">{d.decision_value}</p>
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-[10px] text-slate-400">Confidence: {Math.round((d.confidence ?? 0.9) * 100)}%</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEvidenceItem({
+                              title: `${d.title}: ${d.decision_value}`,
+                              entityType: "Decision",
+                              meetingId: meeting.id,
+                              meetingTitle: meeting.title,
+                              segmentId: d.transcript_segment_id,
+                              speaker: d.speaker,
+                              speakerId: d.speaker_id,
+                              timestampSeconds: d.timestamp_seconds,
+                              excerpt: d.evidence_excerpt,
+                              confidence: d.confidence,
+                              isAmbiguous: d.is_ambiguous,
+                            })
+                          }
+                          className="text-blue-400 hover:underline flex items-center gap-1 text-[11px]"
+                        >
+                          <Eye className="w-3 h-3" /> Evidence
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {bottomTab === "actions" && (
+              <div className="space-y-2.5 text-xs">
+                {commitments.length === 0 ? (
+                  <p className="text-slate-400 py-4 text-center">No action items extracted yet. Click Summarize to extract tasks.</p>
+                ) : (
+                  commitments.map((c) => (
+                    <div key={c.id} className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-1">
+                      <div className="flex justify-between">
+                        <span className="font-semibold text-white">{c.owner_name}</span>
+                        <Badge tone={c.status === "Completed" ? "emerald" : "amber"}>{c.status}</Badge>
+                      </div>
+                      <p className="text-slate-300">{c.task_description}</p>
+                      <div className="flex items-center justify-between pt-1 text-[11px]">
+                        <span className="text-slate-500">Due: {c.deadline_label}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEvidenceItem({
+                              title: `Commitment by ${c.owner_name}`,
+                              entityType: "Commitment",
+                              meetingId: meeting.id,
+                              meetingTitle: meeting.title,
+                              segmentId: c.transcript_segment_id,
+                              speaker: c.owner_name,
+                              speakerId: c.speaker_id,
+                              timestampSeconds: c.timestamp_seconds,
+                              excerpt: c.evidence_excerpt,
+                              confidence: c.confidence,
+                            })
+                          }
+                          className="text-blue-400 hover:underline flex items-center gap-1"
+                        >
+                          <Eye className="w-3 h-3" /> Evidence
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {bottomTab === "highlights" && (
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-amber-300 font-semibold">Saved &amp; AI Highlights</span>
+                  <button
+                    type="button"
+                    onClick={handleSuggestHighlights}
+                    disabled={suggestingHighlights}
+                    className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300 disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    {suggestingHighlights ? "Suggesting..." : "Suggest AI Highlights"}
+                  </button>
+                </div>
+                {suggestedHighlights.map((s, idx) => (
+                  <div key={`${s.timestamp_seconds}-${idx}`} className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/20">
+                    <button type="button" onClick={() => seekAudioAndScroll(s.timestamp_seconds)} className="flex-1 text-left min-w-0">
+                      <span className="text-blue-300 font-semibold mr-2">{s.category}</span>
+                      <span className="font-mono text-[10px] text-slate-400">{formatTimestamp(s.timestamp_seconds)}</span>
+                      <p className="text-slate-200 truncate mt-0.5">{s.transcript_segment}</p>
                     </button>
                     <button
                       type="button"
@@ -2275,16 +2338,15 @@ export default function LiveMeetingStudioPage() {
                     </button>
                   </div>
                 ))}
-              </div>
-            )}
-
-            {highlights.length > 0 && (
-              <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                {highlights.length === 0 && suggestedHighlights.length === 0 && (
+                  <p className="text-slate-400 py-4 text-center">Click Bookmark on any transcript line or Suggest AI Highlights.</p>
+                )}
                 {highlights.map((h) => (
                   <button
                     key={h.id}
+                    type="button"
                     onClick={() => seekAudioAndScroll(h.timestamp_seconds)}
-                    className="w-full text-left p-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20 text-xs"
+                    className="w-full text-left p-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20"
                   >
                     <div className="flex justify-between">
                       <span className="font-semibold text-amber-300">{h.category}</span>
@@ -2295,346 +2357,305 @@ export default function LiveMeetingStudioPage() {
                 ))}
               </div>
             )}
-          </div>
-        </Card>
 
-        {/* RIGHT INTELLIGENCE STAGE: Summary, Actions, Follow-Up & Copilot */}
-        <Card className="lg:col-span-5 space-y-4 min-h-[480px] flex flex-col">
-          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.08] no-print">
-            {[
-              { id: "summary", label: "Summary" },
-              { id: "insights", label: "Actions" },
-              { id: "followup", label: "Follow-Up" },
-              { id: "copilot", label: "Copilot" },
-            ].map((tab) => (
+            {bottomTab === "followup" && (
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center gap-2">
+                  <select
+                    value={followupType}
+                    onChange={(e) => setFollowupType(e.target.value as typeof followupType)}
+                    className="flex-1 px-2.5 py-2 rounded-xl bg-[#0D1221] border border-white/10 text-xs text-white"
+                  >
+                    <option value="email">Follow-Up Email</option>
+                    <option value="minutes">Meeting Minutes</option>
+                    <option value="client_summary">Client Summary</option>
+                    <option value="project_update">Project Update</option>
+                    <option value="team_notification">Team Notification (Slack)</option>
+                  </select>
+                  <Button size="sm" onClick={handleGenerateFollowup} loading={followupLoading}>
+                    <FileText className="w-3.5 h-3.5" /> Generate
+                  </Button>
+                </div>
+                {followupContent ? (
+                  <div className="space-y-2.5">
+                    <textarea
+                      value={followupContent}
+                      onChange={(e) => setFollowupContent(e.target.value)}
+                      rows={8}
+                      className="w-full p-3 rounded-xl bg-black/40 border border-white/10 text-xs text-slate-200 font-mono"
+                    />
+                    {followupType === "email" && (
+                      <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
+                        <input
+                          type="text"
+                          value={followupRecipients}
+                          onChange={(e) => setFollowupRecipients(e.target.value)}
+                          placeholder="Recipients (comma-separated)"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white"
+                        />
+                        <input
+                          type="text"
+                          value={followupSubject}
+                          onChange={(e) => setFollowupSubject(e.target.value)}
+                          placeholder="Email subject"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white"
+                        />
+                        <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={followupApproved}
+                            onChange={(e) => setFollowupApproved(e.target.checked)}
+                            className="mt-0.5 accent-blue-500"
+                          />
+                          <span>I have reviewed this draft and explicitly approve sending it via email.</span>
+                        </label>
+                        <Button
+                          size="sm"
+                          className="w-full"
+                          loading={followupSending}
+                          disabled={!followupApproved}
+                          onClick={handleSendFollowupEmail}
+                        >
+                          <Send className="w-3.5 h-3.5" /> Send Approved Email
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-slate-400 py-4 text-center">Click Generate to draft a follow-up email or minutes.</p>
+                )}
+              </div>
+            )}
+          </Card>
+        </div>
+
+        {/* RIGHT COLUMN (4 cols): Meeting Summary + Share Your Notes + Advanced Features */}
+        <div className="lg:col-span-4 space-y-4">
+          {/* Card 1: Meeting Summary + 3 KPIs */}
+          <Card className="p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-violet-400" /> Meeting Summary
+              </h2>
+              <div className="flex items-center gap-1.5 no-print">
+                <select
+                  value={summaryLang}
+                  onChange={(e) => setSummaryLang(e.target.value)}
+                  className="px-2 py-1 rounded-lg bg-[#0D1221] border border-white/10 text-[11px] text-slate-200"
+                  title="Summary Language"
+                >
+                  <option value="en">EN</option>
+                  <option value="hi">HI</option>
+                  <option value="hinglish">Hinglish</option>
+                  <option value="es">ES</option>
+                  <option value="fr">FR</option>
+                  <option value="de">DE</option>
+                  <option value="pt">PT</option>
+                  <option value="ja">JA</option>
+                  <option value="ko">KO</option>
+                  <option value="zh">ZH</option>
+                  <option value="ar">AR</option>
+                  <option value="bn">BN</option>
+                  <option value="ta">TA</option>
+                  <option value="te">TE</option>
+                  <option value="mr">MR</option>
+                  <option value="ur">UR</option>
+                </select>
+                <Button size="sm" variant="secondary" onClick={handleCopyNotes} title="Copy summary & notes">
+                  <Copy className="w-3 h-3" /> Copy
+                </Button>
+              </div>
+            </div>
+
+            {!summary ? (
+              <div className="py-4 text-center space-y-3">
+                <p className="text-xs text-slate-400">
+                  No AI summary generated yet. Stop recording or click Summarize below.
+                </p>
+                <Button size="sm" className="w-full" onClick={handleGenerateSummary} loading={summarizing}>
+                  <Sparkles className="w-3.5 h-3.5" /> Generate AI Summary
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-200 leading-relaxed">{summary.executive_summary}</p>
+                <Button size="sm" variant="secondary" className="w-full no-print" onClick={handleGenerateSummary} loading={summarizing}>
+                  <RefreshCw className="w-3.5 h-3.5" /> Regenerate Summary
+                </Button>
+              </div>
+            )}
+
+            {/* 3-Column Mini KPIs */}
+            <div className="grid grid-cols-3 gap-2 pt-3 border-t border-white/[0.08]">
               <button
-                key={tab.id}
-                onClick={() => setActiveRightTab(tab.id as typeof activeRightTab)}
-                className={`py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
-                  activeRightTab === tab.id ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+                type="button"
+                onClick={() => setBottomTab("decisions")}
+                className="p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] text-left transition-colors"
+              >
+                <div className="w-6 h-6 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center mb-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-base font-bold text-white leading-none">{decisions.length}</div>
+                <div className="text-[11px] text-slate-400 mt-1">Decision</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBottomTab("actions")}
+                className="p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] text-left transition-colors"
+              >
+                <div className="w-6 h-6 rounded-full bg-blue-500/20 text-blue-300 flex items-center justify-center mb-1.5">
+                  <Target className="w-3.5 h-3.5" />
+                </div>
+                <div className="text-base font-bold text-white leading-none">{commitments.length}</div>
+                <div className="text-[11px] text-slate-400 mt-1">Action Items</div>
+              </button>
+              <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-left">
+                <div className="w-6 h-6 rounded-full bg-violet-500/20 text-violet-300 flex items-center justify-center mb-1.5 font-mono text-[10px] font-bold">
+                  ⏱
+                </div>
+                <div className="text-base font-bold text-white leading-none">
+                  {Math.max(1, Math.round((isRecording ? elapsedSeconds : meeting.duration_seconds || elapsedSeconds) / 60))} min
+                </div>
+                <div className="text-[11px] text-slate-400 mt-1">Duration</div>
+              </div>
+            </div>
+          </Card>
+
+          {/* Card 2: Share Your Notes */}
+          <Card className="p-4 sm:p-5 space-y-3 no-print">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <Share2 className="w-4 h-4 text-violet-400" /> Share Your Notes
+              </h2>
+              {shareUrl && (
+                <button type="button" onClick={handleRevokeShare} className="text-[11px] text-rose-400 hover:underline">
+                  Revoke
+                </button>
+              )}
+            </div>
+            {shareUrl ? (
+              <div className="flex items-center gap-2">
+                <input
+                  readOnly
+                  value={shareUrl}
+                  className="flex-1 px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs text-slate-300 font-mono truncate"
+                />
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    navigator.clipboard.writeText(shareUrl);
+                    toast("Share link copied!", "success");
+                  }}
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy Link
+                </Button>
+                <a
+                  href={shareUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-slate-300"
+                  title="Open shared notes"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            ) : (
+              <Button size="sm" variant="secondary" className="w-full" onClick={handleCreateShare} loading={sharing}>
+                <Share2 className="w-3.5 h-3.5" /> Create Read-Only Share Link
+              </Button>
+            )}
+          </Card>
+
+          {/* Card 3: Advanced Features 2x2 Grid */}
+          <Card className="p-4 sm:p-5 space-y-3 no-print">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-400" /> Advanced Features
+              </h2>
+              <Link href="/dashboard/analytics" className="text-[11px] text-blue-400 hover:underline">
+                See All →
+              </Link>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCopilotOpen((v) => !v)}
+                className={`p-3 rounded-xl border text-left transition-all ${
+                  copilotOpen ? "bg-blue-600/20 border-blue-500/50" : "bg-white/[0.03] border-white/10 hover:border-white/20"
                 }`}
               >
-                {tab.label}
+                <Bot className="w-4 h-4 text-blue-400 mb-1.5" />
+                <div className="text-xs font-semibold text-white">Ask AI</div>
+                <div className="text-[10px] text-slate-400 mt-0.5">Ask anything about this meeting</div>
               </button>
-            ))}
-          </div>
-
-          {activeRightTab === "insights" && (
-            <div className="space-y-4 max-h-[540px] overflow-y-auto pr-1">
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-violet-300 flex items-center gap-1.5">
-                  <GitBranch className="w-3.5 h-3.5" /> Extracted Decisions ({decisions.length})
-                </h3>
-                {decisions.length === 0 && <p className="text-xs text-slate-500">Stop recording or generate summary to extract decisions.</p>}
-                {decisions.map((d) => (
-                  <div key={d.id} className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs space-y-1.5">
-                    <div className="flex justify-between gap-2">
-                      <span className="font-semibold text-white">{d.title}</span>
-                      <div className="flex gap-1">
-                        {d.is_ambiguous && <Badge tone="rose">Ambiguous</Badge>}
-                        <Badge tone={d.status === "Approved" ? "emerald" : "amber"}>{d.status}</Badge>
-                      </div>
-                    </div>
-                    <p className="text-blue-300 font-medium">{d.decision_value}</p>
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-[10px] text-slate-400">
-                        Confidence: {Math.round((d.confidence ?? 0.9) * 100)}%
-                      </span>
-                      <button
-                        onClick={() =>
-                          setEvidenceItem({
-                            title: `${d.title}: ${d.decision_value}`,
-                            entityType: "Decision",
-                            meetingId: meeting.id,
-                            meetingTitle: meeting.title,
-                            segmentId: d.transcript_segment_id,
-                            speaker: d.speaker,
-                            speakerId: d.speaker_id,
-                            timestampSeconds: d.timestamp_seconds,
-                            excerpt: d.evidence_excerpt,
-                            confidence: d.confidence,
-                            isAmbiguous: d.is_ambiguous,
-                          })
-                        }
-                        className="text-blue-400 hover:underline flex items-center gap-1 text-[11px]"
-                      >
-                        <Eye className="w-3 h-3" /> Evidence
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
-                  <Target className="w-3.5 h-3.5" /> Detected Commitments ({commitments.length})
-                </h3>
-                {commitments.map((c) => (
-                  <div key={c.id} className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs space-y-1">
-                    <div className="flex justify-between">
-                      <span className="font-semibold text-white">{c.owner_name}</span>
-                      <Badge tone={c.status === "Completed" ? "emerald" : "amber"}>{c.status}</Badge>
-                    </div>
-                    <p className="text-slate-300">{c.task_description}</p>
-                    <div className="flex items-center justify-between pt-1 text-[11px]">
-                      <span className="text-slate-500">Due: {c.deadline_label}</span>
-                      <button
-                        onClick={() =>
-                          setEvidenceItem({
-                            title: `Commitment by ${c.owner_name}`,
-                            entityType: "Commitment",
-                            meetingId: meeting.id,
-                            meetingTitle: meeting.title,
-                            segmentId: c.transcript_segment_id,
-                            speaker: c.owner_name,
-                            speakerId: c.speaker_id,
-                            timestampSeconds: c.timestamp_seconds,
-                            excerpt: c.evidence_excerpt,
-                            confidence: c.confidence,
-                          })
-                        }
-                        className="text-blue-400 hover:underline flex items-center gap-1"
-                      >
-                        <Eye className="w-3 h-3" /> Evidence
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5" /> Risks & Blockers ({risks.length})
-                </h3>
-                {risks.map((r) => (
-                  <div key={r.id} className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs space-y-1">
-                    <div className="flex justify-between">
-                      <span className="font-semibold text-white">{r.title}</span>
-                      <Badge tone={r.risk_level === "High" ? "rose" : "amber"}>{r.risk_level}</Badge>
-                    </div>
-                    <p className="text-slate-300">{r.explanation}</p>
-                    <div className="flex items-center justify-between pt-1 text-[11px]">
-                      <span className="text-[10px] text-amber-300">
-                        {r.is_ai_prediction ? "AI-Predicted Risk" : "Confirmed Risk"}
-                      </span>
-                      <button
-                        onClick={() =>
-                          setEvidenceItem({
-                            title: r.title,
-                            entityType: "Risk",
-                            meetingId: meeting.id,
-                            meetingTitle: meeting.title,
-                            segmentId: r.transcript_segment_id,
-                            speakerId: r.speaker_id,
-                            timestampSeconds: r.timestamp_seconds,
-                            excerpt: r.evidence_excerpt,
-                            confidence: r.confidence,
-                          })
-                        }
-                        className="text-blue-400 hover:underline flex items-center gap-1"
-                      >
-                        <Eye className="w-3 h-3" /> Evidence
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <button
+                type="button"
+                onClick={() => setBottomTab("highlights")}
+                className="p-3 rounded-xl bg-white/[0.03] border border-white/10 hover:border-white/20 text-left transition-all"
+              >
+                <Bookmark className="w-4 h-4 text-amber-400 mb-1.5" />
+                <div className="text-xs font-semibold text-white">Highlights</div>
+                <div className="text-[10px] text-slate-400 mt-0.5">Mark important moments</div>
+              </button>
+              <Link
+                href="/dashboard/integrations"
+                className="p-3 rounded-xl bg-white/[0.03] border border-white/10 hover:border-white/20 text-left transition-all"
+              >
+                <Plug className="w-4 h-4 text-emerald-400 mb-1.5" />
+                <div className="text-xs font-semibold text-white">Integrations</div>
+                <div className="text-[10px] text-slate-400 mt-0.5">Sync with Jira, Azure &amp; more</div>
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = spokenLang === "auto" ? "hi" : spokenLang === "hi" ? "en" : "auto";
+                  setSpokenLang(next);
+                  toast(`Capture language set to ${next === "auto" ? "Auto (EN/HI/Any)" : next.toUpperCase()}`, "info");
+                }}
+                className="p-3 rounded-xl bg-white/[0.03] border border-white/10 hover:border-white/20 text-left transition-all"
+              >
+                <Globe className="w-4 h-4 text-violet-400 mb-1.5" />
+                <div className="text-xs font-semibold text-white">Multi-Language</div>
+                <div className="text-[10px] text-slate-400 mt-0.5">Hindi, English &amp; 14+ more</div>
+              </button>
             </div>
-          )}
 
-          {activeRightTab === "summary" && (
-            <div className="space-y-4 max-h-[540px] overflow-y-auto pr-1 text-xs">
-              {!summary ? (
-                <div className="text-center py-8 space-y-3">
-                  <Sparkles className="w-6 h-6 text-blue-400 mx-auto" />
-                  <p className="text-slate-400">No AI summary generated yet for this meeting.</p>
-                  <Button size="sm" onClick={handleGenerateSummary} loading={summarizing}>
-                    Generate 10-Section AI Summary
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {summary.is_demo_ai && <Badge tone="amber">Generated by Demo Local Intelligence</Badge>}
-                  <div>
-                    <h4 className="font-semibold text-blue-300 mb-1">1. Executive Summary</h4>
-                    <p className="text-slate-200 leading-relaxed">{summary.executive_summary}</p>
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-blue-300 mb-1">2. Meeting Overview</h4>
-                    <p className="text-slate-300">{summary.meeting_overview}</p>
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-blue-300 mb-1">3. Key Discussion Points</h4>
-                    <ul className="list-disc pl-4 space-y-1 text-slate-300">
-                      {summary.key_discussion_points.map((pt, i) => <li key={i}>{pt}</li>)}
-                    </ul>
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-blue-300 mb-1">4. Important Decisions</h4>
-                    {summary.important_decisions.map((d, i) => (
-                      <div key={i} className="p-2 rounded bg-white/[0.03] mb-1">
-                        <strong>{d.title}</strong> ({d.status}): {d.decision_value}
-                      </div>
-                    ))}
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-blue-300 mb-1">5. Action Items & 6. Responsibilities</h4>
-                    {summary.action_items.map((a, i) => (
-                      <div key={i} className="p-2 rounded bg-white/[0.03] mb-1">
-                        {a.title} — <strong>{a.assigned_to}</strong> ({a.deadline})
-                      </div>
-                    ))}
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-blue-300 mb-1">7. Deadlines</h4>
-                    {summary.deadlines.map((dl, i) => (
-                      <div key={i} className="text-slate-300">• {dl.item}: {dl.deadline} ({dl.owner})</div>
-                    ))}
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-blue-300 mb-1">8. Unresolved Questions</h4>
-                    {summary.unresolved_questions.map((q, i) => (
-                      <div key={i} className="text-amber-200 flex items-start gap-1.5">
-                        <HelpCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {q.question}
-                      </div>
-                    ))}
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-blue-300 mb-1">9. Risks & Blockers</h4>
-                    {summary.risks_and_blockers.map((r, i) => (
-                      <div key={i} className="text-rose-200">• [{r.risk_level}] {r.title}: {r.suggested_mitigation}</div>
-                    ))}
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-blue-300 mb-1">10. Recommended Next Steps</h4>
-                    <ul className="list-disc pl-4 space-y-1 text-emerald-200">
-                      {summary.recommended_next_steps.map((ns, i) => (
-                        <li key={i} className="flex items-start gap-1"><CheckCircle2 className="w-3 h-3 mt-0.5 shrink-0" /><span>{ns}</span></li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {activeRightTab === "followup" && (
-            <div className="space-y-3 text-xs">
-              <div className="flex items-center gap-2">
-                <select
-                  value={followupType}
-                  onChange={(e) => setFollowupType(e.target.value as typeof followupType)}
-                  className="flex-1 px-2.5 py-2 rounded-xl bg-[#0D1221] border border-white/10 text-xs text-white"
-                >
-                  <option value="email">Follow-Up Email</option>
-                  <option value="minutes">Meeting Minutes</option>
-                  <option value="client_summary">Client Summary</option>
-                  <option value="project_update">Project Update</option>
-                  <option value="team_notification">Team Notification (Slack)</option>
-                </select>
-                <Button size="sm" onClick={handleGenerateFollowup} loading={followupLoading}>
-                  <FileText className="w-3.5 h-3.5" /> Generate
-                </Button>
-              </div>
-              {followupContent ? (
-                <div className="space-y-2.5">
-                  <textarea
-                    value={followupContent}
-                    onChange={(e) => setFollowupContent(e.target.value)}
-                    rows={12}
-                    className="w-full p-3 rounded-xl bg-black/40 border border-white/10 text-xs text-slate-200 font-mono focus:outline-none focus:border-blue-500"
-                  />
-                  {followupType === "email" && (
-                    <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
-                      <input
-                        type="text"
-                        value={followupRecipients}
-                        onChange={(e) => setFollowupRecipients(e.target.value)}
-                        placeholder="Recipients (comma-separated, e.g. alice@co.com)"
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white"
-                      />
-                      <input
-                        type="text"
-                        value={followupSubject}
-                        onChange={(e) => setFollowupSubject(e.target.value)}
-                        placeholder="Email subject"
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/10 text-xs text-white"
-                      />
-                      <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={followupApproved}
-                          onChange={(e) => setFollowupApproved(e.target.checked)}
-                          className="mt-0.5 accent-blue-500"
-                        />
-                        <span>I have reviewed this draft and explicitly approve sending it via email.</span>
-                      </label>
-                      <Button
-                        size="sm"
-                        className="w-full"
-                        loading={followupSending}
-                        disabled={!followupApproved}
-                        onClick={handleSendFollowupEmail}
-                      >
-                        <Send className="w-3.5 h-3.5" /> Send Approved Email
-                      </Button>
-                    </div>
+            {copilotOpen && (
+              <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
+                <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
+                  {copilotMessages.length === 0 && (
+                    <p className="text-[11px] text-slate-400">
+                      Ask anything about this meeting&apos;s transcript, decisions, or action items.
+                    </p>
                   )}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="w-full"
-                    onClick={() => {
-                      navigator.clipboard.writeText(followupContent);
-                      toast("Copied follow-up draft!", "success");
-                    }}
-                  >
-                    <Copy className="w-3.5 h-3.5" /> Copy Draft
-                  </Button>
+                  {copilotMessages.map((m, idx) => (
+                    <div
+                      key={idx}
+                      className={`p-2.5 rounded-xl text-xs whitespace-pre-wrap ${
+                        m.role === "user"
+                          ? "bg-blue-600/20 border border-blue-500/30 text-white ml-4"
+                          : "bg-white/[0.04] border border-white/10 text-slate-200 mr-2"
+                      }`}
+                    >
+                      {m.text}
+                    </div>
+                  ))}
                 </div>
-              ) : (
-                <p className="text-slate-400 py-8 text-center">
-                  Select a follow-up format and click Generate to create an evidence-backed communication draft.
-                </p>
-              )}
-            </div>
-          )}
-
-          {activeRightTab === "copilot" && (
-            <div className="flex flex-col h-[500px]">
-              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-                {copilotMessages.length === 0 && (
-                  <p className="text-xs text-slate-400">
-                    Ask anything about this meeting&apos;s transcript, decisions, or commitments.
-                  </p>
-                )}
-                {copilotMessages.map((m, idx) => (
-                  <div
-                    key={idx}
-                    className={`p-3 rounded-xl text-xs whitespace-pre-wrap ${
-                      m.role === "user"
-                        ? "bg-blue-600/20 border border-blue-500/30 text-white ml-6"
-                        : "bg-white/[0.04] border border-white/10 text-slate-200 mr-4"
-                    }`}
-                  >
-                    {m.text}
-                  </div>
-                ))}
+                <form onSubmit={handleCopilotAsk} className="flex gap-2">
+                  <input
+                    value={copilotInput}
+                    onChange={(e) => setCopilotInput(e.target.value)}
+                    placeholder="Ask AI about this meeting..."
+                    className="flex-1 px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-white"
+                  />
+                  <Button type="submit" size="sm" loading={copilotLoading}>
+                    <Send className="w-3.5 h-3.5" />
+                  </Button>
+                </form>
               </div>
-              <form onSubmit={handleCopilotAsk} className="flex gap-2 pt-3 border-t border-white/[0.08]">
-                <input
-                  value={copilotInput}
-                  onChange={(e) => setCopilotInput(e.target.value)}
-                  placeholder="Ask Copilot about this meeting..."
-                  className="flex-1 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-white"
-                />
-                <Button type="submit" size="sm" loading={copilotLoading}>
-                  <Bot className="w-3.5 h-3.5" />
-                </Button>
-              </form>
-            </div>
-          )}
-        </Card>
+            )}
+          </Card>
+        </div>
       </div>
 
       <EvidenceModal evidence={evidenceItem} onClose={() => setEvidenceItem(null)} />
