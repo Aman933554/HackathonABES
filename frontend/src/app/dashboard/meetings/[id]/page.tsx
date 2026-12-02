@@ -104,6 +104,7 @@ export default function LiveMeetingStudioPage() {
   const [summaryLang, setSummaryLang] = useState("en");
   const [meetRoomOpen, setMeetRoomOpen] = useState(false);
   const [showJoinBanner, setShowJoinBanner] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [remotePeers, setRemotePeers] = useState<LiveRemotePeer[]>([]);
   const [inviteCopied, setInviteCopied] = useState(false);
@@ -1543,18 +1544,77 @@ export default function LiveMeetingStudioPage() {
           <Button size="sm" variant="outline" onClick={handleCreateShare} loading={sharing}>
             <Share2 className="w-3.5 h-3.5" /> Share
           </Button>
-          <Button size="sm" variant="outline" onClick={handleCopyNotes} title="Copy Meeting Notes">
-            <Copy className="w-3.5 h-3.5" /> Copy
-          </Button>
-          <Button size="sm" variant="outline" onClick={handleDownloadTxt} title="Download Transcript TXT">
-            TXT
-          </Button>
-          <Button size="sm" variant="outline" onClick={handleDownloadActionsCsv} title="Download Action Items CSV">
-            CSV
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => window.print()}>
-            <Printer className="w-3.5 h-3.5" /> PDF
-          </Button>
+          <div className="relative">
+            <Button size="sm" variant="outline" onClick={() => setExportMenuOpen((v) => !v)}>
+              <Printer className="w-3.5 h-3.5" /> Export ▾
+            </Button>
+            {exportMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-44 rounded-xl bg-[#0D1221] border border-white/15 shadow-2xl p-1.5 z-40 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleCopyNotes();
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-blue-400" /> Copy Full Notes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleDownloadTxt();
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
+                >
+                  <FileText className="w-3.5 h-3.5 text-emerald-400" /> Transcript (.TXT)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    handleDownloadActionsCsv();
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-amber-400" /> Action Items (.CSV)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    window.print();
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-200 hover:bg-white/[0.08] flex items-center gap-2"
+                >
+                  <Printer className="w-3.5 h-3.5 text-violet-400" /> Print / Save PDF
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Quick Meeting at a Glance Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 no-print">
+        <div className="glass-card px-3.5 py-2.5 flex items-center justify-between border-l-2 border-l-blue-500">
+          <span className="text-[11px] text-slate-400">Duration</span>
+          <span className="text-sm font-bold font-mono text-blue-300">
+            {formatTimestamp(isRecording ? elapsedSeconds : meeting.duration_seconds || elapsedSeconds)}
+          </span>
+        </div>
+        <div className="glass-card px-3.5 py-2.5 flex items-center justify-between border-l-2 border-l-violet-500">
+          <span className="text-[11px] text-slate-400">Speakers</span>
+          <span className="text-sm font-bold text-violet-300">{uniqueSpeakers.length || participants.length || 0}</span>
+        </div>
+        <div className="glass-card px-3.5 py-2.5 flex items-center justify-between border-l-2 border-l-emerald-500">
+          <span className="text-[11px] text-slate-400">Decisions</span>
+          <span className="text-sm font-bold text-emerald-300">{decisions.length}</span>
+        </div>
+        <div className="glass-card px-3.5 py-2.5 flex items-center justify-between border-l-2 border-l-amber-500">
+          <span className="text-[11px] text-slate-400">Action Items</span>
+          <span className="text-sm font-bold text-amber-300">{commitments.length}</span>
         </div>
       </div>
 
@@ -1897,25 +1957,27 @@ export default function LiveMeetingStudioPage() {
               </div>
             </div>
 
-            <div className="space-y-1.5 pt-1">
-              <span className="text-[11px] font-medium text-slate-300">Speaking as (1-Mic Switcher):</span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {["Speaker 1", "Speaker 2", "Speaker 3"].map((sp) => (
-                  <button
-                    key={sp}
-                    type="button"
-                    onClick={() => setManualSpeaker(sp)}
-                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium transition-all ${
-                      manualSpeaker === sp
-                        ? "bg-violet-600/25 border-violet-500 text-white"
-                        : "bg-white/[0.03] border-white/10 text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    {sp}
-                  </button>
-                ))}
+            {captureMode === "microphone" && (
+              <div className="space-y-1.5 pt-1">
+                <span className="text-[11px] font-medium text-slate-300">Speaking as (1-Mic Switcher):</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {["Speaker 1", "Speaker 2", "Speaker 3"].map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => setManualSpeaker(sp)}
+                      className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium transition-all ${
+                        manualSpeaker === sp
+                          ? "bg-violet-600/25 border-violet-500 text-white"
+                          : "bg-white/[0.03] border-white/10 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {sp}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Participants & Speaker Management */}
@@ -2094,12 +2156,19 @@ export default function LiveMeetingStudioPage() {
             {filteredSegments.map((seg) => {
               const urlJump = targetJump >= 0 && Math.abs(seg.start_time_seconds - targetJump) < 4;
               const isPlayingHere = playbackTime > 0 && playbackTime >= seg.start_time_seconds && playbackTime <= seg.end_time_seconds + 2;
+              const spIdx = Math.max(0, uniqueSpeakers.indexOf(seg.speaker_name)) % 4;
+              const speakerStyles = [
+                { badge: "bg-blue-500/20 text-blue-300 border-blue-500/30", border: "border-l-blue-500" },
+                { badge: "bg-violet-500/20 text-violet-300 border-violet-500/30", border: "border-l-violet-500" },
+                { badge: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30", border: "border-l-emerald-500" },
+                { badge: "bg-amber-500/20 text-amber-300 border-amber-500/30", border: "border-l-amber-500" },
+              ][spIdx];
               return (
                 <div
                   key={seg.id}
                   id={`seg-${Math.floor(seg.start_time_seconds)}`}
                   onClick={() => seekAudioAndScroll(seg.start_time_seconds)}
-                  className={`group p-3 rounded-xl border cursor-pointer transition-colors ${
+                  className={`group p-3 rounded-xl border border-l-2 ${speakerStyles.border} cursor-pointer transition-colors ${
                     urlJump || isPlayingHere
                       ? "bg-blue-500/15 border-blue-400/50"
                       : "bg-white/[0.03] border-white/[0.06] hover:border-white/15"
@@ -2107,7 +2176,9 @@ export default function LiveMeetingStudioPage() {
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold text-blue-300">{seg.speaker_name}</span>
+                      <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${speakerStyles.badge}`}>
+                        {seg.speaker_name}
+                      </span>
                       <span className="font-mono text-[11px] text-slate-500">
                         {formatTimestamp(seg.start_time_seconds)}
                       </span>
