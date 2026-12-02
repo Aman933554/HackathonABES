@@ -12,6 +12,7 @@ import {
   Bot,
   Brain,
   CheckCheck,
+  FileText,
   GitBranch,
   GitCompare,
   Home,
@@ -47,6 +48,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/", label: "Home", icon: Home },
       { href: "/dashboard/meetings", label: "Meetings", icon: Video },
+      { href: "/dashboard/notes", label: "Notes", icon: FileText },
       { href: "/dashboard/decisions", label: "Decisions", icon: GitBranch },
       { href: "/dashboard/commitments", label: "Tasks", icon: Target },
       { href: "/dashboard/copilot", label: "AI Copilot", icon: Bot },
