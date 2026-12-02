@@ -1379,7 +1379,27 @@ async def meeting_transcription_ws(
                         if _is_duplicate_segment(dg_db, meeting_id, sp_lbl, t_text):
                             continue
                         elapsed = max(elapsed + 1.0, ts_val + 1.0)
+                        seg_id = str(uuid.uuid4())
+                        await websocket.send_json({
+                            "type": "transcript",
+                            "telemetry": telemetry,
+                            "segment": {
+                                "id": seg_id,
+                                "meeting_id": meeting_id,
+                                "speaker_label": sp_lbl,
+                                "speaker_name": participant.display_name,
+                                "text": t_text,
+                                "start_time_seconds": ts_val,
+                                "end_time_seconds": ts_val + 2.0,
+                                "is_final": True,
+                                "confidence": float(alt.get("confidence", 0.94)),
+                                "provider": "deepgram",
+                                "is_demo": False,
+                            },
+                        })
+
                         seg = TranscriptSegment(
+                            id=seg_id,
                             meeting_id=meeting_id,
                             speaker_label=sp_lbl,
                             speaker_name=participant.display_name,
@@ -1399,26 +1419,6 @@ async def meeting_transcription_ws(
                         if dg_meeting:
                             record_speaker_activity(dg_db, dg_meeting, sp_lbl, participant.display_name, duration_seconds=2, confidence=seg.confidence)
                         dg_db.commit()
-                        dg_db.refresh(seg)
-                        seg_id = seg.id
-
-                        await websocket.send_json({
-                            "type": "transcript",
-                            "telemetry": telemetry,
-                            "segment": {
-                                "id": seg_id,
-                                "meeting_id": meeting_id,
-                                "speaker_label": sp_lbl,
-                                "speaker_name": participant.display_name,
-                                "text": t_text,
-                                "start_time_seconds": ts_val,
-                                "end_time_seconds": ts_val + 2.0,
-                                "is_final": True,
-                                "confidence": float(alt.get("confidence", 0.94)),
-                                "provider": "deepgram",
-                                "is_demo": False,
-                            },
-                        })
             except Exception as exc:
                 import logging
                 logging.getLogger("vinxa").warning("Deepgram stream closed/error: %s", exc)

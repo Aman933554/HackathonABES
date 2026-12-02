@@ -234,6 +234,7 @@ export default function LiveMeetingStudioPage() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
   const speechRecRef = useRef<SpeechRecognitionLike | null>(null);
   const isRecordingRef = useRef<boolean>(false);
   const isPausedRef = useRef<boolean>(false);
@@ -322,6 +323,12 @@ export default function LiveMeetingStudioPage() {
   useEffect(() => {
     elapsedRef.current = elapsedSeconds;
   }, [elapsedSeconds]);
+
+  useEffect(() => {
+    if (isRecording && transcriptScrollRef.current) {
+      transcriptScrollRef.current.scrollTop = transcriptScrollRef.current.scrollHeight;
+    }
+  }, [isRecording, segments.length, interimSegment?.text]);
 
   useEffect(() => {
     const tParam = searchParams.get("t");
@@ -2137,7 +2144,7 @@ export default function LiveMeetingStudioPage() {
             />
           </div>
 
-          <div className="space-y-2.5 max-h-[430px] overflow-y-auto pr-1">
+          <div ref={transcriptScrollRef} className="space-y-2.5 max-h-[430px] overflow-y-auto pr-1">
             {filteredSegments.length === 0 && !interimSegment && (
               <p className="text-xs text-slate-500 py-10 text-center">
                 No transcript segments yet. Start recording, run Demo Stream, or enter a spoken line below.
