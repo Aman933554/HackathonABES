@@ -357,6 +357,20 @@ export async function apiRequest<T>(
     headers,
   });
 
+  if (res.status === 403 && wsId) {
+    // Recover automatically if localStorage has a stale workspace ID from a prior session/account
+    setActiveWorkspaceId(null);
+    const retryHeaders = { ...headers };
+    delete retryHeaders["X-Workspace-Id"];
+    const retryRes = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers: retryHeaders,
+    });
+    if (retryRes.ok) {
+      return retryRes.json() as Promise<T>;
+    }
+  }
+
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
