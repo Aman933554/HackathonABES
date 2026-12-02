@@ -1804,21 +1804,12 @@ export default function LiveMeetingStudioPage() {
         </form>
       )}
 
-      {/* 3-Panel Live Meeting Studio */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* LEFT PANEL */}
-        <Card className="lg:col-span-3 space-y-5 no-print">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Capture Controls
-              </span>
-              <span className="font-mono text-lg font-bold text-blue-400">
-                {formatTimestamp(elapsedSeconds)}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-4 gap-1.5">
+      {/* Unified Horizontal Recording & Speaker Dock */}
+      <Card className="p-4 space-y-3 no-print">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          {/* Source Selector + Spoken Language */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl bg-white/[0.03] border border-white/10 p-1 gap-1">
               {[
                 { id: "microphone", label: "Mic", icon: Mic },
                 { id: "browser_tab", label: "Tab", icon: Monitor },
@@ -1839,10 +1830,10 @@ export default function LiveMeetingStudioPage() {
                         await handleStartRecording(undefined, true, nextMode);
                       }
                     }}
-                    className={`py-2 px-1 rounded-lg border text-[11px] font-medium flex flex-col items-center gap-1 ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
                       captureMode === m.id
-                        ? "bg-blue-600/20 border-blue-500 text-white"
-                        : "bg-white/[0.03] border-white/10 text-slate-400 hover:border-white/25"
+                        ? "bg-blue-600/25 border border-blue-500/60 text-white"
+                        : "text-slate-400 hover:text-white"
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -1852,244 +1843,224 @@ export default function LiveMeetingStudioPage() {
               })}
             </div>
 
+            <select
+              value={spokenLang}
+              onChange={async (e) => {
+                const nextLang = e.target.value;
+                setSpokenLang(nextLang);
+                if (isRecording) {
+                  stopAllStreams();
+                  setIsRecording(false);
+                  setProcessingStatus("Processing");
+                  await handleStartRecording(undefined, true, captureMode, nextLang);
+                }
+              }}
+              title="Spoken Language (Capture)"
+              className="px-2.5 py-2 rounded-xl bg-[#0D1221] border border-white/10 text-xs text-slate-200"
+            >
+              <option value="auto">Auto (EN / HI / Any)</option>
+              <option value="en">English (EN)</option>
+              <option value="hi">Hindi (HI)</option>
+              <option value="hinglish">Hinglish (HI + EN)</option>
+              <option value="es">Spanish (ES)</option>
+              <option value="fr">French (FR)</option>
+              <option value="de">German (DE)</option>
+              <option value="pt">Portuguese (PT)</option>
+              <option value="ja">Japanese (JA)</option>
+              <option value="ko">Korean (KO)</option>
+              <option value="zh">Chinese (ZH)</option>
+              <option value="ar">Arabic (AR)</option>
+              <option value="bn">Bengali (BN)</option>
+              <option value="ta">Tamil (TA)</option>
+              <option value="te">Telugu (TE)</option>
+              <option value="mr">Marathi (MR)</option>
+            </select>
+
             {captureMode === "microphone" && (
-              <div className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 p-2 rounded-lg space-y-1.5">
-                <p>
-                  Mic mode captures your voice only. To capture YouTube/podcast or system audio, switch to <strong>Tab</strong> or <strong>Mic+Tab</strong>.
-                </p>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setCaptureMode("browser_tab");
-                    if (isRecording) {
-                      stopAllStreams();
-                      setIsRecording(false);
-                      setProcessingStatus("Processing");
-                    }
-                    await handleStartRecording(undefined, true, "browser_tab");
-                  }}
-                  className="w-full py-1.5 px-2 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-colors"
-                >
-                  Capture YouTube / Tab Audio Now
-                </button>
-              </div>
-            )}
-
-            {(captureMode === "browser_tab" || captureMode === "mic_and_tab") && (
-              <p className="text-[11px] text-blue-300 bg-blue-500/10 border border-blue-500/20 p-2 rounded-lg">
-                In Chrome/Edge: pick the YouTube <strong>Tab</strong> (check <strong>&ldquo;Share tab audio&rdquo;</strong>), or pick <strong>Entire Screen</strong> (check <strong>&ldquo;Share system audio&rdquo;</strong>) for background apps.
-              </p>
-            )}
-
-            <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={consentGranted}
-                onChange={(e) => setConsentGranted(e.target.checked)}
-                className="mt-0.5 accent-blue-500"
-              />
-              <span>Explicit recording consent acknowledged</span>
-            </label>
-
-            <div className="space-y-1">
-              <label className="text-[11px] text-slate-400">Spoken Language (Capture)</label>
-              <select
-                value={spokenLang}
-                onChange={async (e) => {
-                  const nextLang = e.target.value;
-                  setSpokenLang(nextLang);
+              <button
+                type="button"
+                onClick={async () => {
+                  setCaptureMode("browser_tab");
                   if (isRecording) {
                     stopAllStreams();
                     setIsRecording(false);
                     setProcessingStatus("Processing");
-                    await handleStartRecording(undefined, true, captureMode, nextLang);
                   }
+                  await handleStartRecording(undefined, true, "browser_tab");
                 }}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1221] border border-white/10 text-xs text-slate-200"
+                className="px-3 py-2 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-xs text-blue-200 font-semibold transition-colors"
               >
-                <option value="auto">Auto-Detect (Any Language: EN / HI / More)</option>
-                <option value="en">English (EN)</option>
-                <option value="hi">Hindi (HI)</option>
-                <option value="hinglish">Hinglish (HI + EN)</option>
-                <option value="es">Spanish (ES)</option>
-                <option value="fr">French (FR)</option>
-                <option value="de">German (DE)</option>
-                <option value="pt">Portuguese (PT)</option>
-                <option value="ja">Japanese (JA)</option>
-                <option value="ko">Korean (KO)</option>
-                <option value="zh">Chinese (ZH)</option>
-                <option value="ar">Arabic (AR)</option>
-                <option value="bn">Bengali (BN)</option>
-                <option value="ta">Tamil (TA)</option>
-                <option value="te">Telugu (TE)</option>
-                <option value="mr">Marathi (MR)</option>
-              </select>
+                Switch to YouTube / Tab
+              </button>
+            )}
+          </div>
+
+          {/* Live Waveform + Timer + Primary Recording CTA */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-black/30 border border-white/[0.06]">
+              <canvas ref={canvasRef} width={160} height={32} className="w-36 h-8 rounded" />
+              <div className="text-right">
+                <div className="font-mono text-sm font-bold text-blue-400 leading-none">
+                  {formatTimestamp(elapsedSeconds)}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{audioQuality}</div>
+              </div>
             </div>
 
             {!isRecording ? (
               <Button
-                className="w-full"
                 onClick={() => {
                   if (!consentGranted) setConsentGranted(true);
                   handleStartRecording(undefined, true);
                 }}
               >
                 <Play className="w-4 h-4" />
-                {captureMode === "demo" ? "Start Demo Transcription" : "Start Live Recording"}
+                {captureMode === "demo" ? "Start Demo" : "Start Recording"}
               </Button>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
-                <Button variant="secondary" onClick={handlePauseResume}>
+              <div className="flex items-center gap-2">
+                <Button variant="secondary" size="sm" onClick={handlePauseResume}>
                   {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
                   {isPaused ? "Resume" : "Pause"}
                 </Button>
-                <Button variant="danger" onClick={handleStopRecording}>
+                <Button variant="danger" size="sm" onClick={handleStopRecording}>
                   <Square className="w-4 h-4" /> Stop
                 </Button>
               </div>
             )}
+          </div>
+        </div>
 
-            <div className="p-2 rounded-xl bg-black/30 border border-white/[0.06]">
-              <canvas ref={canvasRef} width={240} height={48} className="w-full h-12 rounded" />
-              <div className="flex justify-between text-[10px] text-slate-500 mt-1 font-mono">
-                <span>Quality: {audioQuality}</span>
-                <span>{isRecording ? "Capturing" : "Idle"}</span>
-              </div>
+        {/* Contextual Hint / 1-Mic Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          {(captureMode === "browser_tab" || captureMode === "mic_and_tab") ? (
+            <span className="text-blue-300">
+              Tip: Pick the YouTube/Meet <strong>Tab</strong> + check <strong>&ldquo;Share tab audio&rdquo;</strong> (or <strong>Entire Screen</strong> + <strong>&ldquo;Share system audio&rdquo;</strong>).
+            </span>
+          ) : captureMode === "microphone" ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-slate-400">1-Mic Switcher:</span>
+              {["Speaker 1", "Speaker 2", "Speaker 3"].map((sp) => (
+                <button
+                  key={sp}
+                  type="button"
+                  onClick={() => setManualSpeaker(sp)}
+                  className={`px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-all ${
+                    manualSpeaker === sp
+                      ? "bg-violet-600/25 border-violet-500 text-white"
+                      : "bg-white/[0.03] border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {sp}
+                </button>
+              ))}
             </div>
+          ) : (
+            <span className="text-slate-400">Guided Demo Mode ready — click Start Demo to simulate a live multi-speaker meeting.</span>
+          )}
 
-            {captureMode === "microphone" && (
-              <div className="space-y-1.5 pt-1">
-                <span className="text-[11px] font-medium text-slate-300">Speaking as (1-Mic Switcher):</span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {["Speaker 1", "Speaker 2", "Speaker 3"].map((sp) => (
-                    <button
-                      key={sp}
-                      type="button"
-                      onClick={() => setManualSpeaker(sp)}
-                      className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium transition-all ${
-                        manualSpeaker === sp
-                          ? "bg-violet-600/25 border-violet-500 text-white"
-                          : "bg-white/[0.03] border-white/10 text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      {sp}
-                    </button>
-                  ))}
+          <label className="flex items-center gap-1.5 text-slate-400 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={consentGranted}
+              onChange={(e) => setConsentGranted(e.target.checked)}
+              className="accent-blue-500"
+            />
+            <span>Consent acknowledged</span>
+          </label>
+        </div>
+
+        {/* Compact Inline Speakers Bar */}
+        {(speakerProfiles.length > 0 || participants.length > 0) && (
+          <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1 mr-1">
+              <Users className="w-3.5 h-3.5 text-violet-400" /> Speakers:
+            </span>
+            {(speakerProfiles.length > 0
+              ? speakerProfiles
+              : participants.map((p) => ({
+                  id: p.id,
+                  speaker_label: p.speaker_label,
+                  display_name: p.display_name,
+                  color: "#3B82F6",
+                  speaking_seconds: p.speaking_seconds,
+                  utterance_count: 1,
+                  confidence: 0.9,
+                  is_confirmed: p.is_verified,
+                  identification_status: p.is_verified ? "confirmed" : "temporary_unconfirmed",
+                  last_active_at: null,
+                }))
+            ).map((sp) => {
+              const activeNowLabel =
+                (interimSegment?.speaker_label ||
+                  (segments.length > 0 ? segments[segments.length - 1].speaker_label : "")) === sp.speaker_label;
+              return (
+                <div
+                  key={sp.speaker_label}
+                  className={`px-2.5 py-1 rounded-full border text-xs flex items-center gap-2 transition-all ${
+                    isRecording && activeNowLabel
+                      ? "bg-emerald-500/15 border-emerald-400/50 text-white"
+                      : "bg-white/[0.03] border-white/10 text-slate-200"
+                  }`}
+                >
+                  {editingSpeaker === sp.speaker_label ? (
+                    <div className="flex items-center gap-1">
+                      <input
+                        value={speakerNewName}
+                        onChange={(e) => setSpeakerNewName(e.target.value)}
+                        className="w-24 px-1.5 py-0.5 rounded bg-white/10 text-white text-xs"
+                        placeholder="Name"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRenameSpeaker(sp.speaker_label)}
+                        className="text-[11px] text-emerald-300 font-semibold"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: sp.color || "#3B82F6" }}
+                      />
+                      <span className="font-medium">{sp.display_name}</span>
+                      <span className="text-[10px] text-slate-400">{sp.speaking_seconds}s</span>
+                      {isRecording && activeNowLabel && (
+                        <span className="text-[9px] text-emerald-300 font-semibold animate-pulse">●</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSpeaker(sp.speaker_label);
+                          setSpeakerNewName(sp.display_name);
+                        }}
+                        className="text-slate-400 hover:text-blue-400"
+                        title="Rename speaker"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                      </button>
+                    </>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })}
+            <button
+              type="button"
+              onClick={handleIdentifyVoiceSample}
+              className="ml-auto text-[11px] text-blue-400 hover:underline font-medium"
+            >
+              Detect Voice
+            </button>
           </div>
+        )}
+      </Card>
 
-          {/* Participants & Speaker Management */}
-          <div className="space-y-2.5 pt-3 border-t border-white/[0.08]">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-violet-400" /> Speakers ({speakerProfiles.length || participants.length})
-              </span>
-              <button
-                type="button"
-                onClick={handleIdentifyVoiceSample}
-                className="text-[10px] text-blue-400 hover:underline font-medium"
-                title="Detect speaker from live voice sample"
-              >
-                Detect Voice
-              </button>
-            </div>
-
-            {speakerProfiles.length === 0 && participants.length === 0 ? (
-              <p className="text-xs text-slate-500">Speakers appear automatically as speech is transcribed.</p>
-            ) : (
-              <div className="space-y-2">
-                {(speakerProfiles.length > 0
-                  ? speakerProfiles
-                  : participants.map((p) => ({
-                      id: p.id,
-                      speaker_label: p.speaker_label,
-                      display_name: p.display_name,
-                      color: "#3B82F6",
-                      speaking_seconds: p.speaking_seconds,
-                      utterance_count: 1,
-                      confidence: 0.9,
-                      is_confirmed: p.is_verified,
-                      identification_status: p.is_verified ? "confirmed" : "temporary_unconfirmed",
-                      last_active_at: null,
-                    }))
-                ).map((sp) => {
-                  const activeNowLabel =
-                    (interimSegment?.speaker_label ||
-                      (segments.length > 0 ? segments[segments.length - 1].speaker_label : "")) === sp.speaker_label;
-                  const statusLabel =
-                    sp.identification_status === "stream_identified"
-                      ? "Stream-ID"
-                      : sp.is_confirmed
-                      ? "Confirmed"
-                      : sp.identification_status === "voice_matched"
-                      ? "Voice Match"
-                      : "Unconfirmed";
-                  return (
-                  <div
-                    key={sp.speaker_label}
-                    className={`p-2 rounded-lg border text-xs transition-all ${
-                      isRecording && activeNowLabel
-                        ? "bg-emerald-500/10 border-emerald-400/50 shadow-[0_0_16px_rgba(16,185,129,0.2)]"
-                        : "bg-white/[0.03] border-white/[0.06]"
-                    }`}
-                  >
-                    {editingSpeaker === sp.speaker_label ? (
-                      <div className="flex gap-1.5">
-                        <input
-                          value={speakerNewName}
-                          onChange={(e) => setSpeakerNewName(e.target.value)}
-                          className="flex-1 px-2 py-1 rounded bg-white/10 text-white text-xs"
-                          placeholder="Enter name"
-                        />
-                        <Button size="sm" onClick={() => handleRenameSpeaker(sp.speaker_label)}>Save</Button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
-                            style={{ backgroundColor: sp.color || "#3B82F6" }}
-                          >
-                            {sp.display_name[0]?.toUpperCase() || "S"}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="font-medium text-white truncate flex items-center gap-1.5">
-                              <span>{sp.display_name}</span>
-                              {isRecording && activeNowLabel && (
-                                <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-semibold animate-pulse">
-                                  Speaking
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[10px] text-slate-400">
-                              {sp.speaker_label} • {sp.speaking_seconds}s • {sp.utterance_count}x • {statusLabel} ({Math.round((sp.confidence || 0.9) * 100)}%)
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          onClick={() => {
-                            setEditingSpeaker(sp.speaker_label);
-                            setSpeakerNewName(sp.display_name);
-                          }}
-                          className="text-slate-400 hover:text-blue-400 shrink-0"
-                          title="Rename or confirm speaker"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </Card>
-
-        {/* CENTER PANEL: Synchronized Transcript + Speaker Filter + Highlights */}
-        <Card className="lg:col-span-5 space-y-4">
+      {/* 2-Column Focus Workspace: Transcript (7 cols) + AI Intelligence (5 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* LEFT MAIN STAGE: Synchronized Transcript + Speaker Filter + Highlights */}
+        <Card className="lg:col-span-7 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-white">Transcript &amp; Audio Sync</h2>
@@ -2300,8 +2271,8 @@ export default function LiveMeetingStudioPage() {
           </div>
         </Card>
 
-        {/* RIGHT PANEL: Insights + Evidence Viewer, Summary, Follow-Ups, Copilot */}
-        <Card className="lg:col-span-4 space-y-4">
+        {/* RIGHT INTELLIGENCE STAGE: Summary, Actions, Follow-Up & Copilot */}
+        <Card className="lg:col-span-5 space-y-4">
           <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.08] no-print">
             {[
               { id: "summary", label: "Summary" },
