@@ -1414,7 +1414,7 @@ async def meeting_transcription_ws(
                 return False
             raw_lang = (meeting.language or "auto").lower()
             dg_lang = "multi" if raw_lang in ("auto", "hinglish", "multi") else raw_lang
-            dg_model = "nova-3" if dg_lang == "multi" else "nova-2"
+            dg_model = "nova-3" if dg_lang in ("multi", "hi") else "nova-2"
             dg_url = (
                 f"wss://api.deepgram.com/v1/listen?model={dg_model}&diarize=true"
                 f"&punctuate=true&smart_format=true&interim_results=true&language={dg_lang}"

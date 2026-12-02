@@ -645,7 +645,8 @@ export default function LiveMeetingStudioPage() {
   const handleStartRecording = async (
     demoScenario?: "meeting1" | "meeting2",
     explicitConsent?: boolean,
-    overrideSource?: "microphone" | "browser_tab" | "mic_and_tab" | "demo"
+    overrideSource?: "microphone" | "browser_tab" | "mic_and_tab" | "demo",
+    overrideLang?: string
   ) => {
     if (!consentGranted && !explicitConsent) {
       toast("Please confirm the Recording Consent Notice first.", "error");
@@ -654,9 +655,10 @@ export default function LiveMeetingStudioPage() {
 
     try {
       const sourceToUse = demoScenario ? "demo" : (overrideSource ?? captureMode);
+      const langToUse = overrideLang ?? spokenLang;
       const backendSource = sourceToUse === "mic_and_tab" ? "browser_tab" : sourceToUse;
       await apiRequest(
-        `/api/meetings/${id}/recording/start?recording_source=${backendSource}&language=${encodeURIComponent(spokenLang)}&consent_acknowledged=true`,
+        `/api/meetings/${id}/recording/start?recording_source=${backendSource}&language=${encodeURIComponent(langToUse)}&consent_acknowledged=true`,
         {
           method: "POST",
         }
@@ -1833,9 +1835,17 @@ export default function LiveMeetingStudioPage() {
               <label className="text-[11px] text-slate-400">Spoken Language (Capture)</label>
               <select
                 value={spokenLang}
-                disabled={isRecording}
-                onChange={(e) => setSpokenLang(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1221] border border-white/10 text-xs text-slate-200 disabled:opacity-60"
+                onChange={async (e) => {
+                  const nextLang = e.target.value;
+                  setSpokenLang(nextLang);
+                  if (isRecording) {
+                    stopAllStreams();
+                    setIsRecording(false);
+                    setProcessingStatus("Processing");
+                    await handleStartRecording(undefined, true, captureMode, nextLang);
+                  }
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0D1221] border border-white/10 text-xs text-slate-200"
               >
                 <option value="auto">Auto-Detect (Any Language: EN / HI / More)</option>
                 <option value="en">English (EN)</option>

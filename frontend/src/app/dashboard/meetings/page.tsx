@@ -43,7 +43,7 @@ function MeetingsContent() {
   const [newProjectId, setNewProjectId] = useState("");
   const [newTemplate, setNewTemplate] = useState("Team Meeting");
   const [newSource, setNewSource] = useState<"microphone" | "browser_tab" | "demo">("microphone");
-  const [newLanguage, setNewLanguage] = useState("en");
+  const [newLanguage, setNewLanguage] = useState("auto");
   const [consentChecked, setConsentChecked] = useState(true);
   const [creating, setCreating] = useState(false);
   const [instantStarting, setInstantStarting] = useState(false);
@@ -121,7 +121,7 @@ function MeetingsContent() {
           description: "Instant live recording session",
           recording_source: "microphone",
           template_type: "Team Meeting",
-          language: "en",
+          language: "auto",
           summary_language: "en",
           consent_acknowledged: true,
         }),
