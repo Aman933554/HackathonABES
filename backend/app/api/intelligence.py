@@ -848,13 +848,35 @@ async def sync_task_to_integration(
         db.commit()
         return {"synced": True, "provider": "slack", "external_issue_id": task.external_issue_id}
 
-    has_creds = False
+    if payload.provider in ("jira", "azure_devops"):
+        webhook = cfg.get("webhook_url")
+        if webhook:
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    resp = await client.post(
+                        webhook,
+                        json={
+                            "source": "vinxa-ai",
+                            "provider": payload.provider,
+                            "task_id": task.id,
+                            "title": task.title,
+                            "description": task.description,
+                            "assigned_to": task.assigned_to,
+                            "priority": task.priority,
+                            "due_label": task.due_label,
+                        },
+                    )
+                    resp.raise_for_status()
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"{payload.provider.replace('_', ' ').title()} webhook failed: {exc}")
+
+    has_creds = bool(cfg.get("webhook_url"))
     if payload.provider == "jira":
-        has_creds = bool((cfg.get("base_url") or settings.JIRA_BASE_URL) and (cfg.get("api_token") or settings.JIRA_API_TOKEN))
+        has_creds = has_creds or bool((cfg.get("base_url") or settings.JIRA_BASE_URL) and (cfg.get("api_token") or settings.JIRA_API_TOKEN))
     elif payload.provider == "azure_devops":
-        has_creds = bool((cfg.get("org_url") or settings.AZURE_DEVOPS_ORG_URL) and (cfg.get("pat") or settings.AZURE_DEVOPS_PAT))
+        has_creds = has_creds or bool((cfg.get("org_url") or settings.AZURE_DEVOPS_ORG_URL) and (cfg.get("pat") or settings.AZURE_DEVOPS_PAT))
     elif payload.provider == "notion":
-        has_creds = bool((cfg.get("api_key") or settings.NOTION_API_KEY) and (cfg.get("database_id") or settings.NOTION_DATABASE_ID))
+        has_creds = has_creds or bool((cfg.get("api_key") or settings.NOTION_API_KEY) and (cfg.get("database_id") or settings.NOTION_DATABASE_ID))
 
     if not has_creds:
         raise HTTPException(

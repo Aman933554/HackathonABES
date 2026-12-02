@@ -345,4 +345,32 @@ def test_transcript_search_share_revoke_and_google_status():
             assert gstat.status_code == 200
             assert "google_oauth_configured" in gstat.json()
 
+            # Empty recording stop + summary should not crash (200 OK)
+            empty_m = await client.post(
+                "/api/meetings",
+                headers=headers,
+                json={"title": "Empty Edge Case", "recording_source": "microphone", "consent_acknowledged": True},
+            )
+            assert empty_m.status_code == 201
+            emid = empty_m.json()["id"]
+            stop_empty = await client.post(f"/api/meetings/{emid}/recording/stop?duration_seconds=0", headers=headers)
+            assert stop_empty.status_code == 200
+            sum_empty = await client.post(f"/api/meetings/{emid}/generate-summary?summary_language=en", headers=headers)
+            assert sum_empty.status_code == 200
+
+            # Task sync without explicit user_approved=True must be rejected (400)
+            t_res = await client.post(
+                "/api/tasks",
+                headers=headers,
+                json={"title": "Ship Integration Gate", "assigned_to": "Aman", "priority": "High"},
+            )
+            assert t_res.status_code == 201
+            tid = t_res.json()["id"]
+            unapproved = await client.post(
+                f"/api/tasks/{tid}/sync",
+                headers=headers,
+                json={"provider": "jira", "user_approved": False},
+            )
+            assert unapproved.status_code == 400
+
     _run(scenario())

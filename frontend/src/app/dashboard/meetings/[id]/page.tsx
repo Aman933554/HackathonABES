@@ -1625,6 +1625,28 @@ export default function LiveMeetingStudioPage() {
         </div>
       )}
 
+      {!isRecording && meeting.status === "recording" && (
+        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-200 no-print">
+          <span>
+            Previous recording session was interrupted (e.g. page refresh). Saved transcript segments ({segments.length}) are preserved — click <strong>Start</strong> to resume or <strong>Summarize</strong> to finish.
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              onClick={() => {
+                if (!consentGranted) setConsentGranted(true);
+                handleStartRecording(undefined, true);
+              }}
+            >
+              <Play className="w-3.5 h-3.5" /> Resume
+            </Button>
+            <Button size="sm" variant="secondary" onClick={handleGenerateSummary} loading={summarizing}>
+              Summarize
+            </Button>
+          </div>
+        </div>
+      )}
+
       {meeting.summary_error && (
         <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-3 text-xs text-rose-200">
           <span>{meeting.summary_error}</span>
