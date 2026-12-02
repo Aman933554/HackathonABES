@@ -1488,9 +1488,15 @@ export default function LiveMeetingStudioPage() {
               <Play className="w-3.5 h-3.5" /> Start
             </Button>
           ) : (
-            <Button size="sm" variant="danger" onClick={handleStopRecording}>
-              <Square className="w-3.5 h-3.5" /> Stop ({formatTimestamp(elapsedSeconds)})
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" variant="secondary" onClick={handlePauseResume}>
+                {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                {isPaused ? "Resume" : "Pause"}
+              </Button>
+              <Button size="sm" variant="danger" onClick={handleStopRecording}>
+                <Square className="w-3.5 h-3.5" /> Stop ({formatTimestamp(elapsedSeconds)})
+              </Button>
+            </div>
           )}
           <Button
             size="sm"
@@ -1597,24 +1603,38 @@ export default function LiveMeetingStudioPage() {
       </div>
 
       {/* Quick Meeting at a Glance Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 no-print">
-        <div className="glass-card px-3.5 py-2.5 flex items-center justify-between border-l-2 border-l-blue-500">
-          <span className="text-[11px] text-slate-400">Duration</span>
-          <span className="text-sm font-bold font-mono text-blue-300">
-            {formatTimestamp(isRecording ? elapsedSeconds : meeting.duration_seconds || elapsedSeconds)}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 no-print">
+        <div className="rounded-2xl bg-gradient-to-br from-blue-500/10 via-white/[0.03] to-transparent border border-blue-500/20 px-4 py-3 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Duration</div>
+            <div className="text-base font-bold font-mono text-blue-300 mt-0.5">
+              {formatTimestamp(isRecording ? elapsedSeconds : meeting.duration_seconds || elapsedSeconds)}
+            </div>
+          </div>
+          <span className="w-8 h-8 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-300 text-xs font-bold">
+            ⏱
           </span>
         </div>
-        <div className="glass-card px-3.5 py-2.5 flex items-center justify-between border-l-2 border-l-violet-500">
-          <span className="text-[11px] text-slate-400">Speakers</span>
-          <span className="text-sm font-bold text-violet-300">{uniqueSpeakers.length || participants.length || 0}</span>
+        <div className="rounded-2xl bg-gradient-to-br from-violet-500/10 via-white/[0.03] to-transparent border border-violet-500/20 px-4 py-3 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Speakers</div>
+            <div className="text-base font-bold text-violet-300 mt-0.5">{uniqueSpeakers.length || participants.length || 0}</div>
+          </div>
+          <Users className="w-4 h-4 text-violet-300" />
         </div>
-        <div className="glass-card px-3.5 py-2.5 flex items-center justify-between border-l-2 border-l-emerald-500">
-          <span className="text-[11px] text-slate-400">Decisions</span>
-          <span className="text-sm font-bold text-emerald-300">{decisions.length}</span>
+        <div className="rounded-2xl bg-gradient-to-br from-emerald-500/10 via-white/[0.03] to-transparent border border-emerald-500/20 px-4 py-3 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Decisions</div>
+            <div className="text-base font-bold text-emerald-300 mt-0.5">{decisions.length}</div>
+          </div>
+          <GitBranch className="w-4 h-4 text-emerald-300" />
         </div>
-        <div className="glass-card px-3.5 py-2.5 flex items-center justify-between border-l-2 border-l-amber-500">
-          <span className="text-[11px] text-slate-400">Action Items</span>
-          <span className="text-sm font-bold text-amber-300">{commitments.length}</span>
+        <div className="rounded-2xl bg-gradient-to-br from-amber-500/10 via-white/[0.03] to-transparent border border-amber-500/20 px-4 py-3 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Action Items</div>
+            <div className="text-base font-bold text-amber-300 mt-0.5">{commitments.length}</div>
+          </div>
+          <CheckCircle2 className="w-4 h-4 text-amber-300" />
         </div>
       </div>
 
@@ -2058,9 +2078,9 @@ export default function LiveMeetingStudioPage() {
       </Card>
 
       {/* 2-Column Focus Workspace: Transcript (7 cols) + AI Intelligence (5 cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* LEFT MAIN STAGE: Synchronized Transcript + Speaker Filter + Highlights */}
-        <Card className="lg:col-span-7 space-y-4">
+        <Card className="lg:col-span-7 space-y-4 min-h-[480px] flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-white">Transcript &amp; Audio Sync</h2>
@@ -2272,7 +2292,7 @@ export default function LiveMeetingStudioPage() {
         </Card>
 
         {/* RIGHT INTELLIGENCE STAGE: Summary, Actions, Follow-Up & Copilot */}
-        <Card className="lg:col-span-5 space-y-4">
+        <Card className="lg:col-span-5 space-y-4 min-h-[480px] flex flex-col">
           <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.08] no-print">
             {[
               { id: "summary", label: "Summary" },
