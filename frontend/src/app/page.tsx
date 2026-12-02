@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   GitBranch,
   Lock,
+  LogOut,
   Mic,
   Play,
   Share2,
@@ -24,7 +25,7 @@ import { Button } from "@/components/ui/primitives";
 
 export default function LandingPage() {
   const router = useRouter();
-  const { demoLogin, user } = useAuth();
+  const { demoLogin, user, logout } = useAuth();
   const { toast } = useToast();
   const [demoLoading, setDemoLoading] = useState(false);
 
@@ -68,13 +69,31 @@ export default function LandingPage() {
             </a>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             {user ? (
-              <Link href="/dashboard">
-                <Button size="sm">
-                  Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
+              <>
+                <Link href="/dashboard">
+                  <Button size="sm">
+                    Open Dashboard <ArrowRight className="w-3.5 h-3.5" />
+                  </Button>
+                </Link>
+                <Link href="/signup">
+                  <Button variant="secondary" size="sm">
+                    Sign Up
+                  </Button>
+                </Link>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    logout();
+                    toast("Logged out", "info");
+                    router.push("/login");
+                  }}
+                >
+                  <LogOut className="w-3.5 h-3.5" /> Logout
                 </Button>
-              </Link>
+              </>
             ) : (
               <>
                 <Link href="/login">
@@ -83,7 +102,7 @@ export default function LandingPage() {
                   </Button>
                 </Link>
                 <Link href="/signup">
-                  <Button size="sm">Create Account</Button>
+                  <Button size="sm">Sign Up</Button>
                 </Link>
               </>
             )}
